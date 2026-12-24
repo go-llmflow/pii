@@ -78,6 +78,11 @@ func TestSSNAndNANP(t *testing.T) {
 		// After a number nothing masks, it still does.
 		{"5-212-555-1234 212-555-1234-5", ""},
 	}
+	// A Swiss IBAN written in fours ends in one character on its own. Its "1"
+	// is not the country code of the number that follows.
+	ch := ibanFor("CH", "00762011623852951")
+	ch = ch[:4] + " " + ch[4:8] + " " + ch[8:12] + " " + ch[12:16] + " " + ch[16:20] + " " + ch[20:]
+	cases = append(cases, struct{ text, want string }{ch + " 212-555-1234", "iban=" + ch + ",nanp=212-555-1234"})
 	s := New()
 	for _, tc := range cases {
 		if got := strings.Join(kinds(s.Find(tc.text), tc.text), ","); got != tc.want {
