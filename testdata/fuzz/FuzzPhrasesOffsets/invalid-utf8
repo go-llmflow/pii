@@ -1,0 +1,6 @@
+go test fuzz v1
+string("a")
+string("\xffa\xc3 \ufb01a")
+bool(false)
+bool(false)
+bool(true)

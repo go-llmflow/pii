@@ -1,0 +1,6 @@
+go test fuzz v1
+string("helene")
+string("x He\u0301le\u0300ne\u00ad y")
+bool(true)
+bool(true)
+bool(false)

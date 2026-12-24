@@ -15,13 +15,13 @@ func TestFillCost(t *testing.T) {
 	us := []Match{{Kind: SSN, Start: 0, End: 9}}
 	// Empty but not nil: handing that to sort.Slice would allocate.
 	none := []Match{}
-	if n := testing.AllocsPerRun(100, func() { fill(text, out, none) }); n != 0 {
+	if n := testing.AllocsPerRun(100, func() { fill(text, out, none, holdsDigit) }); n != 0 {
 		t.Errorf("nothing to place: %v allocations", n)
 	}
 	sorting := testing.AllocsPerRun(100, func() {
 		sort.SliceStable(us, func(i, j int) bool { return us[i].Start < us[j].Start })
 	})
-	if n := testing.AllocsPerRun(100, func() { fill(text, out, us) }); n != sorting {
+	if n := testing.AllocsPerRun(100, func() { fill(text, out, us, holdsDigit) }); n != sorting {
 		t.Errorf("all covered: %v allocations, ordering alone %v", n, sorting)
 	}
 }

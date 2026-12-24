@@ -1,6 +1,6 @@
 # pii
 
-Finds personal data in text, in pure Go with no dependencies (standard library only, `CGO_ENABLED=0`). It looks for:
+Finds personal data in text, in pure Go (`CGO_ENABLED=0`; the one dependency is `golang.org/x/text`, for Unicode normalisation). It looks for:
 
 - e-mail addresses
 - phone numbers (E.164, French and North American)
@@ -44,6 +44,33 @@ A candidate that is refused (preceded by a letter or digit, followed by a digit,
 A neighbouring character no longer hides a value (security audit of v0.2.1, fixed in v0.2.2): an address after dots (`...john.doe@x.org`), an IPv6 address after a glued label (`IPv6:2001:db8::1`, `host:fe80::1`) or before a closing colon (`2001:db8::1:`), and an IBAN typed in lower case (`fr76 3000 ...`, read as capitals) are found. A start inside a longer number (after a digit or a dot) is still not tried, so that a card or phone number overlapping it is never cut.
 
 `MaxLen` (254 bytes) bounds the length of any match. A caller masking a stream can hold back the last `MaxLen` bytes, and will then never release the start of a match whose end it has not seen yet.
+
+## Your own patterns and terms
+
+Since v0.4.0 a caller can add patterns to the built-in kinds, or search for a list of terms.
+
+```go
+s, err := pii.Compile(pii.Kinds, []pii.Pattern{{Name: "ticket", Expr: `INC-[0-9]{6}`}})
+p, err := pii.Phrases([]string{"Project Falcon"}, pii.Fold{Case: true, Diacritics: true, WholeWord: true})
+ms, err := s.Scan(text) // or s.Find(text)
+```
+
+- `Compile` takes [RE2 syntax](https://github.com/google/re2/wiki/Syntax) as package `regexp` does. Its matches have kind `custom` and carry the pattern's `Name`. Unlike `New`, a nil list of kinds selects no built-in kind.
+- `Phrases` finds the terms and nothing else, as kind `phrase`. Terms and text are compared in NFKD, format characters are passed over, and `Fold` adds case, diacritics and whole words. Offsets are those of the original text.
+- The built-in kinds are found as without the patterns or terms, which mask what is left of each of their values.
+- `Scan` returns `ErrInputTooLarge` or `ErrTooManyMatches` past a bound. `Find` then returns a single match of kind `refused` over the whole text, so that masking it never lets a value through.
+
+| bound | value |
+|---|---|
+| `MaxPatterns` | 64 patterns |
+| `MaxExprLen` | 1 KiB per expression |
+| `MaxProgram` | 10 000 instructions per pattern |
+| `MaxInput` | 1 MiB of text |
+| `MaxMatches` | 10 000 occurrences |
+| `MaxTerms`, `MaxLen` | 1 000 terms of at most 254 bytes |
+| `MaxRescan` | a pattern with `*`, `+` or `{n,}` may match at most `MaxRescan` / length of the text times |
+
+The last one exists because Go's `FindAll` may read on to the end of the text after each match of such a pattern. A pattern or term that matches the empty string is refused. `MaxLen` does not bound `custom` matches, so do not stream through a scanner that has patterns.
 
 ## False positives, measured
 

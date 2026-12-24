@@ -9,9 +9,13 @@
 // and e-mail addresses have no checksum; they are matched on their format
 // (E.164 and the French national plan; a practical subset of RFC 5322).
 //
+// A caller's own values are found by [Compile], which adds regular
+// expressions, and [Phrases], which looks terms up.
+//
 // The package only finds; what to do with a match is the caller's choice.
-// [Mask] replaces matches, and [MaxLen] bounds the length of any match so
-// that a caller masking a stream knows how much text to hold back.
+// [Mask] replaces matches, and [MaxLen] bounds the length of a match of the
+// built-in kinds so that a caller masking a stream knows how much text to
+// hold back.
 package pii
 
 import (
@@ -51,21 +55,26 @@ func ParseKind(s string) (Kind, bool) {
 	return "", false
 }
 
-// MaxLen is the longest match, in bytes, of any kind: an e-mail address of
-// at most 254 bytes (RFC 5321 §4.5.3.1.3 path limit). A streaming caller that
-// holds back the last MaxLen bytes never releases the beginning of a match
-// whose end it has not seen yet.
+// MaxLen is the longest match, in bytes, of a built-in kind: an e-mail
+// address of at most 254 bytes (RFC 5321 §4.5.3.1.3 path limit). A streaming
+// caller of a [New] scanner that holds back the last MaxLen bytes never
+// releases the beginning of a match whose end it has not seen yet. It does
+// not bound what [Compile] and [Phrases] find: do not stream through those.
 const MaxLen = 254
 
 // Match is one finding: text[Start:End] is a value of the kind.
 type Match struct {
 	Kind       Kind
 	Start, End int
+	// Name is the Pattern.Name of a Custom match, empty for every other.
+	Name string
 }
 
-// Scanner finds the kinds it was made for.
+// Scanner finds what it was made for. It is safe for concurrent use.
 type Scanner struct {
-	kinds map[Kind]bool
+	kinds    map[Kind]bool
+	patterns []pattern
+	phrases  *phrases
 }
 
 // New returns a Scanner for the given kinds, or every kind when none is
@@ -90,8 +99,23 @@ func New(kinds ...Kind) *Scanner {
 // SSN and PhoneNANP are placed last, in what the other kinds leave: those are
 // found exactly as without them. Where one of them overlaps an SSN or a
 // PhoneNANP, what it leaves of that value is a match of its own, so a match
-// of these two kinds may be only part of a value.
+// of these two kinds may be only part of a value. The same holds, after them,
+// for Custom and Phrase matches: the built-in kinds are found as without the
+// patterns or terms, which mask what is left of each of their values.
+//
+// A scanner from Compile or Phrases has bounds (see [Scanner.Scan]). Past
+// one, Find returns a single Refused match covering the whole text, so that
+// masking what Find returns never lets a value through.
 func (s *Scanner) Find(text string) []Match {
+	ms, err := s.Scan(text)
+	if err != nil {
+		return []Match{{Kind: Refused, Start: 0, End: len(text)}}
+	}
+	return ms
+}
+
+// builtin finds the built-in kinds s was made for.
+func (s *Scanner) builtin(text string) []Match {
 	var all []candidate
 	var us []Match
 	for _, k := range Kinds {
@@ -144,16 +168,33 @@ func (s *Scanner) Find(text string) []Match {
 			us = append(us, find(text, out)...)
 		}
 	}
-	return fill(text, out, us)
+	return fill(text, out, us, holdsDigit)
+}
+
+// holdsDigit is what a part of an SSN or a NANP number must hold to be masked.
+func holdsDigit(part string) bool { return strings.ContainsAny(part, "0123456789") }
+
+// anyPart keeps every part: any byte of a caller's own value is secret.
+func anyPart(string) bool { return true }
+
+// precedes orders candidates: by position, the longer first, then by Kinds.
+func precedes(a, b Match) bool {
+	if a.Start != b.Start {
+		return a.Start < b.Start
+	}
+	if a.End != b.End {
+		return a.End > b.End
+	}
+	return rank[a.Kind] < rank[b.Kind]
 }
 
 // fill adds to out, ordered and without overlap, what it leaves uncovered of
-// each match of us, where that holds a digit. One pass over both.
-func fill(text string, out, us []Match) []Match {
+// each match of us, where keep wants it. One pass over both.
+func fill(text string, out, us []Match, keep func(string) bool) []Match {
 	if len(us) == 0 {
 		return out
 	}
-	// By position alone, the order of Kinds kept where two start together.
+	// By position alone, what was in order where two start together kept so.
 	sort.SliceStable(us, func(i, j int) bool { return us[i].Start < us[j].Start })
 	var add []Match
 	done, i := 0, 0 // the end of what us covers so far; the next of out
@@ -166,8 +207,8 @@ func fill(text string, out, us []Match) []Match {
 			if i < len(out) && out[i].Start < u.End {
 				stop, next = max(out[i].Start, at), out[i].End
 			}
-			if strings.ContainsAny(text[at:stop], "0123456789") {
-				add = append(add, Match{Kind: u.Kind, Start: at, End: stop})
+			if stop > at && keep(text[at:stop]) {
+				add = append(add, Match{Kind: u.Kind, Start: at, End: stop, Name: u.Name})
 			}
 			at = next
 		}
@@ -205,9 +246,15 @@ func Mask(text string, matches []Match, repl func(Match) string) string {
 	return b.String()
 }
 
-// Placeholder is the default replacement: the kind in capitals between
-// brackets, "[IBAN]".
-func Placeholder(m Match) string { return "[" + strings.ToUpper(string(m.Kind)) + "]" }
+// Placeholder is the default replacement: in capitals between brackets, the
+// name of a Custom match, or else the kind, "[IBAN]".
+func Placeholder(m Match) string {
+	label := string(m.Kind)
+	if m.Name != "" {
+		label = m.Name
+	}
+	return "[" + strings.ToUpper(label) + "]"
+}
 
 // rank orders kinds as in Kinds (built once: Find used to build it on every
 // call).
