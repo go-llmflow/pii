@@ -43,3 +43,7 @@ Not an IPv4: 256.1.1.1, 1.2.3, 01.02.03.04, 1.2.3.4.5.
 Not an IPv6: ::, :::, 1:2:3, abc::defg, 12:34:56.
 A 10-digit reference that happens to look like a phone: ref 0123456789.
 SIRET 732 829 320 00074 is a company establishment number.
+ZIP+4 codes: New York 10001-1234, Washington 20500-0003.
+US dates 12/24/2026 and 12-24-2026; ISO 2026-12-24; years 2019-2026.
+Part 555-12-345 rev B; 000-12-3456 is a placeholder; ten digits 2025550143.
+A SIREN written without spaces: 552100554.

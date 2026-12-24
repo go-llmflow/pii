@@ -269,4 +269,6 @@ var (
 	cardClass  = newClass(anyOf(isDigit, oneOf(" -")), isDigit, 13, cardRE)
 	ipv4Class  = newClass(anyOf(isDigit, oneOf(".")), oneOf("."), 7, ipv4RE)
 	ipv6Class  = newClass(anyOf(isHex, oneOf(":.")), oneOf(":"), 1, ipv6RE)
+	ssnClass   = newClass(anyOf(isDigit, oneOf("-")), isDigit, 9, ssnRE)
+	nanpClass  = newClass(anyOf(isDigit, oneOf("+ .-()")), isDigit, 12, nanpRE)
 )

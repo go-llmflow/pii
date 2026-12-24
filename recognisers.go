@@ -134,7 +134,11 @@ func phoneCandidates(s string) []candidate {
 					continue
 				}
 				m := Match{Phone, a, end}
-				out = append(out, candidate{Match: m, weak: end != b})
+				lvl := uint8(0)
+				if end != b {
+					lvl = levelShort
+				}
+				out = append(out, candidate{Match: m, level: lvl})
 				if pi == 0 {
 					fr = append(fr, m)
 				}

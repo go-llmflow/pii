@@ -1,6 +1,6 @@
-// Package pii finds personal data in text: e-mail addresses, phone numbers,
-// IBANs, French social security numbers (NIR), payment card numbers and IP
-// addresses.
+// Package pii finds personal data in text: e-mail addresses, phone numbers
+// (E.164, French and North American), IBANs, French and US social security
+// numbers, payment card numbers and IP addresses.
 //
 // Every recogniser that has a check digit uses it — mod-97 for IBAN (ISO
 // 13616) and NIR (INSEE), Luhn for cards (ISO/IEC 7812-1 annex B) — and IP
@@ -30,12 +30,16 @@ const (
 	Card  Kind = "card"
 	IPv4  Kind = "ipv4"
 	IPv6  Kind = "ipv6"
+	// SSN is a US Social Security number.
+	SSN Kind = "ssn"
+	// PhoneNANP is a North American phone number in its national form.
+	PhoneNANP Kind = "nanp"
 )
 
 // Kinds lists every kind, in the order overlapping matches are preferred
 // when they start at the same place and have the same length: checksum-
 // validated kinds first.
-var Kinds = []Kind{IBAN, NIR, Card, Email, IPv6, IPv4, Phone}
+var Kinds = []Kind{IBAN, NIR, Card, Email, IPv6, IPv4, Phone, PhoneNANP, SSN}
 
 // ParseKind returns the Kind named s.
 func ParseKind(s string) (Kind, bool) {
@@ -79,10 +83,11 @@ func New(kinds ...Kind) *Scanner {
 
 // Find returns the matches in text, ordered by position and without overlap.
 // Where two candidates overlap, the one that starts first wins, then the
-// longer one, then the one earlier in Kinds; except that a weak candidate
-// (a shortened phone number, see findPhone) gives way to any other that
-// overlaps it, so that shortening one value never leaves part of another in
-// clear.
+// longer one, then the one earlier in Kinds. Two exceptions: a shortened
+// phone number (see findPhone) gives way to any other that overlaps it, so
+// that shortening one value never leaves part of another in clear; and SSN
+// and PhoneNANP give way to the other kinds, so that asking for them never
+// uncovers anything those would mask.
 func (s *Scanner) Find(text string) []Match {
 	var all []candidate
 	for _, k := range Kinds {
@@ -94,7 +99,11 @@ func (s *Scanner) Find(text string) []Match {
 			continue
 		}
 		for _, m := range finders[k](text) {
-			all = append(all, candidate{Match: m})
+			lvl := uint8(0)
+			if k == SSN || k == PhoneNANP {
+				lvl = levelUS
+			}
+			all = append(all, candidate{Match: m, level: lvl})
 		}
 	}
 	sort.Slice(all, func(i, j int) bool {
@@ -108,28 +117,36 @@ func (s *Scanner) Find(text string) []Match {
 		return rank[a.Kind] < rank[b.Kind]
 	})
 	var out []Match
-	var lastWeak bool
+	var last uint8
 	end := 0
 	for _, c := range all {
 		if c.Start < end {
-			if lastWeak && !c.weak {
+			if c.level < last {
 				out[len(out)-1] = c.Match
-				lastWeak, end = false, c.End
+				last, end = c.level, c.End
 			}
 			continue
 		}
 		out = append(out, c.Match)
-		lastWeak, end = c.weak, c.End
+		last, end = c.level, c.End
 	}
 	return out
 }
 
-// candidate is a match before overlaps are resolved; weak when it was
-// shortened to stop before another value.
+// candidate is a match before overlaps are resolved. A candidate gives way to
+// one of a lower level that overlaps it.
 type candidate struct {
 	Match
-	weak bool
+	level uint8
 }
+
+const (
+	// levelShort is a phone number shortened to stop before another value.
+	levelShort = 1
+	// levelUS is SSN and PhoneNANP, which never take anything from the kinds
+	// of v0.2: what those masked stays masked.
+	levelUS = 2
+)
 
 // Mask returns text with each match replaced by repl(m). The matches must
 // be ordered and must not overlap, as Find returns them.
@@ -172,6 +189,9 @@ var finders = map[Kind]func(string) []Match{
 	Card:  findCard,
 	IPv4:  findIPv4,
 	IPv6:  findIPv6,
+
+	SSN:       findSSN,
+	PhoneNANP: findNANP,
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }

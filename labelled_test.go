@@ -44,7 +44,11 @@ func TestLabelledCorpus(t *testing.T) {
 		}
 		var pred []labelled.Span
 		for _, m := range s.Find(d.Text) {
-			pred = append(pred, labelled.Span{Kind: string(m.Kind), Start: m.Start, End: m.End})
+			kind := m.Kind
+			if kind == PhoneNANP {
+				kind = Phone // the corpus has one phone kind
+			}
+			pred = append(pred, labelled.Span{Kind: string(kind), Start: m.Start, End: m.End})
 		}
 		labelled.Score(scores, d.Gold, pred, nil)
 		for _, p := range pred {
@@ -58,10 +62,11 @@ func TestLabelledCorpus(t *testing.T) {
 			}
 		}
 	}
-	// Measured on 2026-10-26. Phone numbers in a national format other than
-	// the French one ("(212) 555-1234", "030 901820") are not recognised,
-	// and a 10-digit reference starting with 0 is taken for a French number.
-	floor := map[string][2]float64{"phone": {13.0 / 14, 13.0 / 15}}
+	// Measured on 2026-10-26, and again on 2026-12-24 with the nanp kind.
+	// Phone numbers in a national format other than the French and North
+	// American ones ("030 901820") are not recognised, and a 10-digit
+	// reference starting with 0 is taken for a French number.
+	floor := map[string][2]float64{"phone": {14.0 / 15, 14.0 / 15}}
 	for _, k := range labelled.SortedKinds(scores) {
 		c := scores[k]
 		t.Logf("%-5s gold %2d found %2d  pred %2d right %2d  precision %.2f recall %.2f", k, c.Gold, c.Found, c.Pred, c.TruePred, c.Precision(), c.Recall())
