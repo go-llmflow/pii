@@ -25,7 +25,7 @@ func TestStatsAndKinds(t *testing.T) {
 	if median([]float64{3, 1, 2}) != 2 || median([]float64{4, 1, 2, 3}) != 2.5 || percentile([]float64{1, 2, 3, 4, 5}, 0.99) != 4 {
 		t.Fatal("median/percentile")
 	}
-	if compared("ipv6") != "ip" || compared("ipv4") != "ip" || compared("email") != "email" || presidioKind["IBAN_CODE"] != "iban" {
+	if compared("ipv6") != "ip" || compared("ipv4") != "ip" || compared("nanp") != "phone" || compared("email") != "email" || presidioKind["IBAN_CODE"] != "iban" {
 		t.Fatal("kinds")
 	}
 	if l, err := decodeDarwinLoadavg(append([]byte{0x00, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 0x00, 0x08, 0, 0, 0, 0, 0, 0)); err != nil || l != 1 {
