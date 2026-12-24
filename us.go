@@ -61,10 +61,14 @@ func findSSNBeside(s string, masked []Match) []Match {
 // letter or digit touches it, or a "." or "-" after a digit does (a decimal, a
 // version, a longer dashed reference). Punctuation after a word does not hide
 // a value ("SSN...123-45-6789"), nor does a "." or "-" after a value another
-// kind masks (a card number, a dash, a phone number).
+// kind masks (a card number, a dash, a phone number), unless the number itself
+// would start inside that value ("192.168.1.250 200 5120"). So does a number
+// after a ":" inside one, the last group of an IPv6 address.
 func gluedBefore(s string, i int, masked []Match) bool {
 	c := before(s, i)
-	return isAlnum(c) || (c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && !within(masked, i-2)
+	return isAlnum(c) ||
+		(c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && (!within(masked, i-2) || within(masked, i)) ||
+		c == ':' && within(masked, i-1) && within(masked, i)
 }
 
 // gluedAfter is the same on the other side.
