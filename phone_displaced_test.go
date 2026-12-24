@@ -5,6 +5,15 @@ import (
 	"testing"
 )
 
+// phoneBefore never cuts a run of digits: "+1234567" is too short to be a
+// number, and no prefix of the next group completes it.
+func TestPhoneBeforeEndsAtASeparator(t *testing.T) {
+	const s = "+1234567 890123456789 x"
+	if m, ok := phoneBefore(s, 0, len(s)-1); ok {
+		t.Errorf("phoneBefore(%q) = %q, want no number", s, s[m.Start:m.End])
+	}
+}
+
 // A shortened phone number that a card takes over from must not leave the
 // number before the card in clear (found by FuzzFind).
 func TestPhoneBeforeStrongerMatch(t *testing.T) {
