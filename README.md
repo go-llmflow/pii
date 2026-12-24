@@ -1,6 +1,6 @@
 # pii
 
-Finds personal data in text, in pure Go with no dependencies (standard library only, `CGO_ENABLED=0`). It looks for:
+Finds personal data in text, in pure Go (`CGO_ENABLED=0`; the one dependency is `golang.org/x/text`, for Unicode normalisation). It looks for:
 
 - e-mail addresses
 - phone numbers (E.164, French and North American)
@@ -43,7 +43,37 @@ A candidate that is refused (preceded by a letter or digit, followed by a digit,
 
 A neighbouring character no longer hides a value (security audit of v0.2.1, fixed in v0.2.2): an address after dots (`...john.doe@x.org`), an IPv6 address after a glued label (`IPv6:2001:db8::1`, `host:fe80::1`) or before a closing colon (`2001:db8::1:`), and an IBAN typed in lower case (`fr76 3000 ...`, read as capitals) are found. A start inside a longer number (after a digit or a dot) is still not tried, so that a card or phone number overlapping it is never cut.
 
-`MaxLen` (254 bytes) bounds the length of any match. A caller masking a stream can hold back the last `MaxLen` bytes, and will then never release the start of a match whose end it has not seen yet.
+`MaxLen` (254 bytes) bounds the length of any match of a built-in kind. A caller masking a stream can hold back the last `MaxLen` bytes, and will then never release the start of a match whose end it has not seen yet.
+
+## Your own patterns and terms
+
+Since v0.4.0 a caller can add patterns to the built-in kinds, or search for a list of terms.
+
+```go
+s, err := pii.Compile(pii.Kinds, []pii.Pattern{{Name: "ticket", Expr: `INC-[0-9]{6}`}})
+p, err := pii.Phrases([]string{"Project Falcon"}, pii.Fold{Case: true, Diacritics: true, WholeWord: true})
+ms, err := s.Scan(text) // or s.Find(text)
+```
+
+- `Compile` takes [RE2 syntax](https://github.com/google/re2/wiki/Syntax) as package `regexp` does. Its matches have kind `custom` and carry the pattern's `Name`. Unlike `New`, a nil list of kinds selects no built-in kind.
+- `Phrases` finds the terms and nothing else, as kind `phrase`. Terms and text are compared in NFKD, format characters are passed over, and `Fold` adds case, diacritics and whole words (case folding keeps U+0345, the Greek ypogegrammi, apart from iota: `αι` does not find `ᾳ`). Offsets are those of the original text.
+- The built-in kinds are found as without the patterns or terms, which mask what is left of each of their values.
+- As in package `regexp`, the matches of one pattern do not overlap and the first alternative wins (`Bob|Bobby` matches `Bob` in `Bobby`). Phrases do not fold runs of spaces or line breaks together.
+- `Scan` returns `ErrInputTooLarge`, `ErrTooManyMatches` or `ErrTooMuchWork` past a bound. `Find` then returns a single match of kind `refused` over the whole text, so that masking it never lets a value through.
+
+| bound | value |
+|---|---|
+| `MaxPatterns` | 64 patterns |
+| `MaxExprLen` | 1 KiB per expression |
+| `MaxNameLen` | 64 bytes per pattern name |
+| `MaxProgram` | 10 000 instructions per pattern |
+| `MaxInput` | 1 MiB of text |
+| `MaxMatches` | 10 000 occurrences |
+| `MaxTerms`, `MaxLen` | 1 000 terms of at most 254 bytes |
+| `MaxFolded` | 128 KiB of folded terms |
+| `MaxWork` | 2^31 instructions × bytes read, per `Scan` |
+
+The last one bounds the time of a search: each pattern reads the text once, and after each match Go's `FindAll` may read on as far as the longest match of the pattern (to the end of the text with `*`, `+` or `{n,}`). A pattern of 20 instructions with a `+` may match about 100 times in 1 MiB. The bound is not a short one: a `Scan` that spends all of it can take tens of seconds of CPU (over 20 were measured on a loaded machine) and takes no context to stop it, so limit concurrency or the size of the text where that matters. A pattern or term that matches the empty string is refused. `MaxLen` does not bound `custom` or `phrase` matches (a term's match may include any number of marks or format characters), so do not stream through a scanner from `Compile` with patterns or from `Phrases`.
 
 ## False positives, measured
 
@@ -115,7 +145,7 @@ v0.1.0, profiled on the gateway's 2 KB benchmark prompt (`BenchmarkFindPrompt`):
 
 ## Compared with Microsoft Presidio
 
-`bench/presidiocmp` compares pii with [Presidio](https://github.com/microsoft/presidio), the reference tool in this domain. Presidio is `presidio-analyzer` 2.2.364 with its default spaCy model, `en_core_web_lg`, run through `uv`. The harness is in Go; Python only runs Presidio. It is a separate module, so pii itself keeps no dependency.
+`bench/presidiocmp` compares pii with [Presidio](https://github.com/microsoft/presidio), the reference tool in this domain. Presidio is `presidio-analyzer` 2.2.364 with its default spaCy model, `en_core_web_lg`, run through `uv`. The harness is in Go; Python only runs Presidio. It is a separate module, so pii itself depends on `golang.org/x/text` only.
 
 **Detection quality, 2026-10-26** (`presidiocmp --quality-only --details`; quality does not depend on the machine's load).
 

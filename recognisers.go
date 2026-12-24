@@ -62,7 +62,7 @@ func findEmail(s string) []Match {
 		if after(s, b) == ':' && b+1 < len(s) && s[b+1] != ' ' && s[b+1] != '\n' {
 			return 0, false
 		}
-		out = append(out, Match{Email, a, b})
+		out = append(out, Match{Kind: Email, Start: a, End: b})
 		return b, true
 	})
 	return out
@@ -133,7 +133,7 @@ func phoneCandidates(s string) []candidate {
 				if end != b && cuts(fr, end) {
 					continue
 				}
-				m := Match{Phone, a, end}
+				m := Match{Kind: Phone, Start: a, End: end}
 				lvl := uint8(0)
 				if end != b {
 					lvl = levelShort
@@ -161,7 +161,7 @@ func phoneBefore(s string, a, at int) (Match, bool) {
 		}
 		for _, p := range phonePatterns {
 			if p.whole.MatchString(s[a:end]) && digits(s[a:end]) <= 15 {
-				return Match{Phone, a, end}, true
+				return Match{Kind: Phone, Start: a, End: end}, true
 			}
 		}
 	}
@@ -252,7 +252,7 @@ func findIBAN(s string) []Match {
 			i++
 			continue
 		}
-		out = append(out, Match{IBAN, i, b})
+		out = append(out, Match{Kind: IBAN, Start: i, End: b})
 		i = b
 	}
 	return out
@@ -311,7 +311,7 @@ func findNIR(s string) []Match {
 		if !ValidNIR(strings.ReplaceAll(s[a:b], " ", "")) {
 			return 0, false
 		}
-		out = append(out, Match{NIR, a, b})
+		out = append(out, Match{Kind: NIR, Start: a, End: b})
 		return b, true
 	})
 	return out
@@ -414,7 +414,7 @@ func findCard(s string) []Match {
 				continue
 			}
 			if k := int(seen[end-a]); k >= 13 && ValidCard(string(d[:k])) {
-				out = append(out, Match{Card, a, end})
+				out = append(out, Match{Kind: Card, Start: a, End: end})
 				return end, true
 			}
 		}
@@ -529,7 +529,7 @@ func findIPv4(s string) []Match {
 		if ip, err := netip.ParseAddr(s[a:b]); err != nil || !ip.Is4() {
 			return 0, false
 		}
-		out = append(out, Match{IPv4, a, b})
+		out = append(out, Match{Kind: IPv4, Start: a, End: b})
 		return b, true
 	})
 	return out
@@ -590,7 +590,7 @@ func findIPv6(s string) []Match {
 				if ip, err := netip.ParseAddr(cand); err != nil || !ip.Is6() || ip.Zone() != "" {
 					continue
 				}
-				out = append(out, Match{IPv6, v, e})
+				out = append(out, Match{Kind: IPv6, Start: v, End: e})
 				return e, true
 			}
 		}

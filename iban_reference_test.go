@@ -37,7 +37,7 @@ func ibanReference(s string) []Match {
 		if k != n || isAlnum(after(s, b)) || !ValidIBAN(string(compact[:k])) {
 			return 0, false
 		}
-		out = append(out, Match{IBAN, a, b})
+		out = append(out, Match{Kind: IBAN, Start: a, End: b})
 		return b, true
 	})
 	return out
