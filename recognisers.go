@@ -134,7 +134,11 @@ func phoneCandidates(s string) []candidate {
 					continue
 				}
 				m := Match{Phone, a, end}
-				out = append(out, candidate{Match: m, weak: end != b})
+				lvl := uint8(0)
+				if end != b {
+					lvl = levelShort
+				}
+				out = append(out, candidate{Match: m, level: lvl})
 				if pi == 0 {
 					fr = append(fr, m)
 				}
@@ -144,6 +148,24 @@ func phoneCandidates(s string) []candidate {
 		})
 	}
 	return out
+}
+
+// phoneBefore is the longest number from a that ends at a separator before
+// at, where a stronger match takes over a weak one. Without it
+// "+10 000000 646 5559..." followed by a card number kept "+10 000000" in
+// clear, and a second pass found it.
+func phoneBefore(s string, a, at int) (Match, bool) {
+	for end := at - 1; end > a; end-- {
+		if s[end] != ' ' && s[end] != '.' && s[end] != '-' {
+			continue
+		}
+		for _, p := range phonePatterns {
+			if p.whole.MatchString(s[a:end]) && digits(s[a:end]) <= 15 {
+				return Match{Phone, a, end}, true
+			}
+		}
+	}
+	return Match{}, false
 }
 
 // cuts reports whether position end falls strictly inside one of ms, which
@@ -559,8 +581,10 @@ func findIPv6(s string) []Match {
 					}
 				}
 				// A colon that was trimmed closes the address, as it does a
-				// sentence; it is no part of a longer address.
-				if c := after(s, e); isAlnum(c) || c == ':' && e == b || c == '.' && isDigit(after(s, e+1)) {
+				// sentence; it is no part of a longer address. After an IPv4
+				// tail the candidate never holds that colon, and nothing else
+				// of an address can follow one.
+				if c := after(s, e); isAlnum(c) || c == ':' && e == b && !strings.Contains(cand, ".") || c == '.' && isDigit(after(s, e+1)) {
 					continue
 				}
 				if ip, err := netip.ParseAddr(cand); err != nil || !ip.Is6() || ip.Zone() != "" {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -146,8 +147,8 @@ func TestScannerKinds(t *testing.T) {
 	if k, ok := ParseKind("iban"); !ok || k != IBAN {
 		t.Error("ParseKind iban")
 	}
-	if _, ok := ParseKind("ssn"); ok {
-		t.Error("ParseKind ssn")
+	if _, ok := ParseKind("nope"); ok {
+		t.Error("ParseKind nope")
 	}
 }
 
@@ -175,7 +176,9 @@ func TestFalsePositives(t *testing.T) {
 	}
 	// Measured: the one phone is "ref 0123456789", a valid French number in
 	// every respect but its meaning; nothing without a checksum can tell.
-	allowed := map[Kind]int{Phone: 1}
+	// Likewise the one SSN is "552100554", a company's SIREN number written
+	// without spaces: nine digits in an assignable range.
+	allowed := map[Kind]int{Phone: 1, SSN: 1}
 	for _, k := range Kinds {
 		t.Logf("%-5s %d %q", k, len(got[k]), got[k])
 		if len(got[k]) > allowed[k] {
@@ -220,18 +223,50 @@ func FuzzFind(f *testing.F) {
 	f.Add("4111 1111 1111 1111 2001:db8::1 192.168.0.1 ::ffff:1.2.3.4")
 	f.Add("1840576451089" + nirKey("1840576451089") + " 275092B012345" + nirKey("275092B012345"))
 	f.Add("+33 (0)1 23 45 67 89 +1 202 555 0143")
+	f.Add("123-45-6789 (212) 555-1234 212 555 0612 34 56 78 123456789")
+	f.Add("001-01-0001.(200)2000000 +1 212 555 1234 646 555 9999 123456789.")
+	f.Add("123-45-6781(212) 555-1234 call1(212) 555-1234")
+	f.Add("4111 1111 1111 1111-212-555-1234 192.168.0.1-123-45-6789 123-45-6789-192.168.0.1")
+	f.Add("10.0.0.1-123-45-6789 123456789.4111 1111 1111 1111")
 	s := New()
+	old := New(IBAN, NIR, Card, Email, IPv6, IPv4, Phone)
 	f.Fuzz(func(t *testing.T, text string) {
 		ms := s.Find(text)
+		// SSN and PhoneNANP never uncover what the other kinds mask: those
+		// are found exactly as without them.
+		var rest []Match
+		for _, m := range ms {
+			if m.Kind != SSN && m.Kind != PhoneNANP {
+				rest = append(rest, m)
+			}
+		}
+		if was := old.Find(text); !slices.Equal(rest, was) {
+			t.Fatalf("%q: %+v without the US kinds, %+v with them", text, was, rest)
+		}
+		// Marked byte by byte: the checks stay linear on the fuzzer's long texts.
+		inSSN, covered := make([]bool, len(text)), make([]bool, len(text))
+		for _, u := range findSSNBeside(text, rest) {
+			for i := u.Start; i < u.End; i++ {
+				inSSN[i] = true
+			}
+		}
 		end := 0
 		for _, m := range ms {
 			if m.Start < end || m.End <= m.Start || m.End > len(text) || m.End-m.Start > MaxLen {
 				t.Fatalf("bad match %+v after %d", m, end)
 			}
 			end = m.End
+			for i := m.Start; i < m.End; i++ {
+				covered[i] = true
+			}
 			// Every checksum-validated match re-validates on its own.
 			v := strings.NewReplacer(" ", "", "-", "").Replace(text[m.Start:m.End])
 			switch m.Kind {
+			case SSN:
+				// The whole number, or what another kind left of it.
+				if slices.Contains(inSSN[m.Start:m.End], false) {
+					t.Fatalf("SSN %q is not part of one", v)
+				}
 			case IBAN:
 				if !ValidIBAN(v) {
 					t.Fatalf("IBAN %q does not validate", v)
@@ -243,6 +278,14 @@ func FuzzFind(f *testing.F) {
 			case Card:
 				if !ValidCard(v) {
 					t.Fatalf("card %q does not validate", v)
+				}
+			}
+		}
+		// No digit of a US number stays in clear.
+		for _, u := range append(findSSNBeside(text, rest), findNANPBeside(text, rest)...) {
+			for i := u.Start; i < u.End; i++ {
+				if isDigit(text[i]) && !covered[i] {
+					t.Fatalf("%q: byte %d of %+v is in clear: %+v", text, i, u, ms)
 				}
 			}
 		}

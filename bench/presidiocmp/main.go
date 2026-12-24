@@ -184,8 +184,12 @@ var presidioKind = map[string]string{
 	"EMAIL_ADDRESS": "email", "PHONE_NUMBER": "phone", "IBAN_CODE": "iban", "CREDIT_CARD": "card", "IP_ADDRESS": "ip",
 }
 
-// compared folds ipv4 and ipv6 into "ip" (Presidio has one IP_ADDRESS type).
+// compared folds ipv4 and ipv6 into "ip" (Presidio has one IP_ADDRESS type),
+// and nanp into "phone" (the corpus and Presidio have one phone type).
 func compared(k string) string {
+	if k == "nanp" {
+		return "phone"
+	}
 	if k == "ipv4" || k == "ipv6" {
 		return "ip"
 	}

@@ -15,6 +15,11 @@ func TestSecAudit2ContextLeavesValueInClear(t *testing.T) {
 		{"IPv6:2001:db8::1 is down", "2001:db8::1"},
 		{"host 2001:db8::1: unreachable", "2001:db8::1"},
 		{"the gateway 2001:db8::1:, then", "2001:db8::1"},
+		// Nothing follows the IPv4 tail inside an address, so a colon there
+		// closes it too: the "::0:" before it stayed in clear (FuzzFind).
+		{"::0:0.0.0.0:", "::0:"},
+		{"from ::ffff:192.0.2.1: refused", "::ffff:"},
+		{"to ::ffff:192.0.2.1:80", "::ffff:"},
 		{"IBAN fr7630006000011234567890189", "fr7630006000011234567890189"},
 		{"card 4111 1111 1111 1111", "4111 1111 1111 1111"},
 		// controls: the same values in a neutral context
