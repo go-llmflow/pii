@@ -56,7 +56,7 @@ ms, err := s.Scan(text) // or s.Find(text)
 ```
 
 - `Compile` takes [RE2 syntax](https://github.com/google/re2/wiki/Syntax) as package `regexp` does. Its matches have kind `custom` and carry the pattern's `Name`. Unlike `New`, a nil list of kinds selects no built-in kind.
-- `Phrases` finds the terms and nothing else, as kind `phrase`. Terms and text are compared in NFKD, format characters are passed over, and `Fold` adds case, diacritics and whole words. Offsets are those of the original text.
+- `Phrases` finds the terms and nothing else, as kind `phrase`. Terms and text are compared in NFKD, format characters are passed over, and `Fold` adds case, diacritics and whole words (case folding keeps U+0345, the Greek ypogegrammi, apart from iota: `αι` does not find `ᾳ`). Offsets are those of the original text.
 - The built-in kinds are found as without the patterns or terms, which mask what is left of each of their values.
 - As in package `regexp`, the matches of one pattern do not overlap and the first alternative wins (`Bob|Bobby` matches `Bob` in `Bobby`). Phrases do not fold runs of spaces or line breaks together.
 - `Scan` returns `ErrInputTooLarge`, `ErrTooManyMatches` or `ErrTooMuchWork` past a bound. `Find` then returns a single match of kind `refused` over the whole text, so that masking it never lets a value through.
@@ -66,14 +66,14 @@ ms, err := s.Scan(text) // or s.Find(text)
 | `MaxPatterns` | 64 patterns |
 | `MaxExprLen` | 1 KiB per expression |
 | `MaxNameLen` | 64 bytes per pattern name |
-| `MaxProgram` | 10 000 instructions per pattern, estimated before compiling |
+| `MaxProgram` | 10 000 instructions per pattern |
 | `MaxInput` | 1 MiB of text |
 | `MaxMatches` | 10 000 occurrences |
 | `MaxTerms`, `MaxLen` | 1 000 terms of at most 254 bytes |
 | `MaxFolded` | 128 KiB of folded terms |
 | `MaxWork` | 2^31 instructions × bytes read, per `Scan` |
 
-The last one bounds the time of a search: each pattern reads the text once, and after each match Go's `FindAll` may read on as far as the longest match of the pattern (to the end of the text with `*`, `+` or `{n,}`). A pattern of 20 instructions with a `+` may match about 100 times in 1 MiB. A pattern or term that matches the empty string is refused. `MaxLen` does not bound `custom` matches, so do not stream through a scanner that has patterns.
+The last one bounds the time of a search: each pattern reads the text once, and after each match Go's `FindAll` may read on as far as the longest match of the pattern (to the end of the text with `*`, `+` or `{n,}`). A pattern of 20 instructions with a `+` may match about 100 times in 1 MiB. The bound is not a short one: a `Scan` that spends all of it can take tens of seconds of CPU (over 20 were measured on a loaded machine) and takes no context to stop it, so limit concurrency or the size of the text where that matters. A pattern or term that matches the empty string is refused. `MaxLen` does not bound `custom` or `phrase` matches (a term's match may include any number of marks or format characters), so do not stream through a scanner from `Compile` with patterns or from `Phrases`.
 
 ## False positives, measured
 

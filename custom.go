@@ -28,9 +28,10 @@ const (
 	// MaxNameLen is the longest name of a pattern, in bytes: a mask may write
 	// it once per match.
 	MaxNameLen = 64
-	// MaxProgram is the most instructions one pattern may compile to, as
-	// estimated from the parsed expression, before anything is built from it.
-	// A repetition count is bounded at 1000 by regexp/syntax itself.
+	// MaxProgram is the most instructions one pattern may compile to. A pattern
+	// estimated larger from its parsed expression is refused before anything is
+	// built from it. A repetition count is bounded at 1000 by regexp/syntax
+	// itself.
 	MaxProgram = 10_000
 	// MaxInput is the longest text, in bytes, searched for patterns or terms.
 	// One search of Go's regexp is linear in the text, at a cost proportional
@@ -46,7 +47,10 @@ const (
 	// long run of "a" does. So a pattern costs p × (length of the text +
 	// matches × that distance), and the sum may not pass MaxWork. A pattern of
 	// 20 instructions with a + may match about 100 times in MaxInput bytes,
-	// and one of more than 2048 cannot search that much.
+	// and one of more than 2048 cannot search that much. The bound is not a
+	// short one: a Scan that spends all of it can take tens of seconds of CPU
+	// (over 20 were measured on a loaded machine) and takes no context to stop
+	// it, so limit concurrency or the text where that matters.
 	MaxWork int64 = 1 << 31
 )
 
@@ -83,7 +87,7 @@ type pattern struct {
 // the first alternative that matches wins: "Bob|Bobby" matches "Bob" in
 // "Bobby".
 func Compile(kinds []Kind, pats []Pattern) (*Scanner, error) {
-	s := &Scanner{kinds: map[Kind]bool{}}
+	s := &Scanner{kinds: map[Kind]bool{}, budget: MaxWork}
 	for _, k := range kinds {
 		if _, ok := ParseKind(string(k)); !ok {
 			return nil, fmt.Errorf("pii: unknown kind %q", k)
@@ -118,15 +122,20 @@ func compilePattern(p Pattern) (pattern, error) {
 	if err != nil {
 		return none, err
 	}
-	// The size is judged on the tree: a program too large is not built at all.
+	// The size is judged on the tree first, so that a program far too large is
+	// never built, and then on the program: the estimate may be somewhat under.
+	tooLarge := fmt.Errorf("more than %d instructions", MaxProgram)
 	if instructions(tree) > MaxProgram {
-		return none, fmt.Errorf("more than %d instructions", MaxProgram)
+		return none, tooLarge
 	}
 	if matchesEmpty(tree) {
 		return none, errors.New("can match the empty string")
 	}
 	// syntax.Compile returns no error for a parsed tree.
 	prog, _ := syntax.Compile(tree.Simplify())
+	if len(prog.Inst) > MaxProgram {
+		return none, tooLarge
+	}
 	re, err := regexp.Compile(p.Expr)
 	return pattern{p.Name, re, int64(len(prog.Inst)), longest(tree)}, err
 }
@@ -149,12 +158,12 @@ func instructions(r *syntax.Regexp) int {
 		n = min(n+instructions(sub), MaxProgram+1)
 	}
 	if r.Op == syntax.OpRepeat {
-		// x{n,} is n copies and a loop.
+		// x{n,} is n copies and a loop, and x{0} still takes an instruction.
 		times := r.Max
 		if times < 0 {
 			times = r.Min + 1
 		}
-		n = min(n*times, MaxProgram+1)
+		n = min(n*max(1, times), MaxProgram+1)
 	}
 	return n
 }
@@ -229,7 +238,7 @@ func (s *Scanner) Scan(text string) ([]Match, error) {
 		return nil, ErrInputTooLarge
 	}
 	var own []Match
-	work := MaxWork
+	work := s.budget
 	// A pattern takes no byte of an empty text, whose length divides below.
 	for i := 0; i < len(s.patterns) && text != ""; i++ {
 		p := s.patterns[i]

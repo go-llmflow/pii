@@ -19,7 +19,9 @@ const (
 
 // Fold says what Phrases does not tell apart.
 type Fold struct {
-	// Case: upper and lower case are one (Unicode simple case folding).
+	// Case: upper and lower case are one (Unicode simple case folding), except
+	// that U+0345, the Greek ypogegrammi, which is a combining mark, stays
+	// apart from iota: "αι" does not find "ᾳ".
 	Case bool
 	// Diacritics: a letter and the same letter with non-spacing or enclosing
 	// marks are one. Spacing marks, the vowel signs of Indic scripts among

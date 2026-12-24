@@ -75,6 +75,8 @@ type Scanner struct {
 	kinds    map[Kind]bool
 	patterns []pattern
 	phrases  *phrases
+	// budget is MaxWork for a scanner with patterns; a test lowers it.
+	budget int64
 }
 
 // New returns a Scanner for the given kinds, or every kind when none is

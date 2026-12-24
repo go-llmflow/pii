@@ -31,6 +31,9 @@ func TestCompileRefuses(t *testing.T) {
 		{"n", strings.Repeat("a{1000}", 11), "more than 10000 instructions"},
 		{"n", "(?:" + strings.Repeat("a?", 500) + "){1000}", "more than 10000 instructions"},
 		{"n", "(?:" + strings.Repeat("a?", 500) + "){1000,}", "more than 10000 instructions"},
+		{"n", "(?:" + strings.Repeat("a{0}", 250) + "b){1000}", "more than 10000 instructions"},
+		// Estimated at 9503 instructions, compiled to 10003.
+		{"n", "b(?:" + strings.Repeat("((?:a{0,2}){0,}){0,}", 2) + "){500}", "more than 10000 instructions"},
 		{strings.Repeat("n", MaxNameLen+1), "a", "at most 64"},
 		{"n", "", "empty string"},
 		{"n", "a*", "empty string"},
@@ -195,11 +198,22 @@ func TestLongest(t *testing.T) {
 // TestWorkBound: the matches of a pattern are bounded by what searching again
 // after each of them may cost.
 func TestWorkBound(t *testing.T) {
-	pad := func(n int) string { return strings.Repeat("a", n) + strings.Repeat(" ", MaxInput-n) }
+	if got := mustCompile(t, nil, Pattern{"p", "a"}).budget; got != MaxWork {
+		t.Fatalf("budget %d, want MaxWork", got)
+	}
+	// A smaller budget and text than the real ones: spending MaxWork takes
+	// seconds, and minutes under the race detector.
+	const budget, size64 = int64(1 << 24), 64 << 10
+	compile := func(pats ...Pattern) *Scanner {
+		s := mustCompile(t, nil, pats...)
+		s.budget = budget
+		return s
+	}
+	pad := func(n int) string { return strings.Repeat("a", n) + strings.Repeat(" ", size64-n) }
 	for _, expr := range []string{"a+b|a", "a(?:x*y)?", "(?:a|x{2,})"} {
-		s := mustCompile(t, nil, Pattern{"p", expr})
+		s := compile(Pattern{"p", expr})
 		size := s.patterns[0].size
-		most := int((MaxWork - size*MaxInput) / (size * MaxInput))
+		most := int((budget - size*size64) / (size * size64))
 		if ms, err := s.Scan(pad(most)); err != nil || len(ms) != 1 && len(ms) != most {
 			t.Errorf("%q: %d matches: %d, %v", expr, most, len(ms), err)
 		}
@@ -208,18 +222,18 @@ func TestWorkBound(t *testing.T) {
 		}
 	}
 	// A pattern of bounded length reads no further than its longest match.
-	if _, err := mustCompile(t, nil, Pattern{"p", "a{1,9}b|a"}).Scan(pad(MaxMatches)); err != nil {
+	if _, err := compile(Pattern{"p", "a{1,9}b|a"}).Scan(pad(1000)); err != nil {
 		t.Error(err)
 	}
 	// One pass over the text may cost too much, with no match at all.
 	wide := Pattern{"w", "(?s)(?:.{0,1000}.{0,1000}.{0,1000}.{0,1000})b"}
-	if _, err := mustCompile(t, nil, wide).Scan(pad(0)); !errors.Is(err, ErrTooMuchWork) {
+	if _, err := compile(wide).Scan(pad(0)); !errors.Is(err, ErrTooMuchWork) {
 		t.Error(err)
 	}
 	// The pass is refused from the first byte too many, before any search: the
 	// bytes over are fewer than one match may cost, and nothing matches.
-	long := mustCompile(t, nil, Pattern{"l", "z{1000}z{1000}z{100}"})
-	fits := int(MaxWork / long.patterns[0].size)
+	long := compile(Pattern{"l", "z{1000}z{1000}z{100}"})
+	fits := int(budget / long.patterns[0].size)
 	if _, err := long.Scan(pad(0)[:fits]); err != nil {
 		t.Error(err)
 	}
@@ -232,10 +246,10 @@ func TestWorkBound(t *testing.T) {
 	for i := range many {
 		many[i] = one
 	}
-	if _, err := mustCompile(t, nil, one).Scan(pad(0)); err != nil {
+	if _, err := compile(one).Scan(pad(0)); err != nil {
 		t.Error(err)
 	}
-	if _, err := mustCompile(t, nil, many...).Scan(pad(0)); !errors.Is(err, ErrTooMuchWork) {
+	if _, err := compile(many...).Scan(pad(0)); !errors.Is(err, ErrTooMuchWork) {
 		t.Error(err)
 	}
 	// A pattern that nothing matches.
@@ -251,6 +265,9 @@ func TestCompiledStaysLinear(t *testing.T) {
 		t.Skip("MiB inputs")
 	}
 	s := mustCompile(t, nil, Pattern{"nested", `(?:a+)+b`}, Pattern{"choice", `(?:a|aa)+c`}, Pattern{"preferred", `x+y|x`})
+	// Enough for one pass of the three over 1 MiB, and little more: see
+	// TestWorkBound.
+	s.budget = 1 << 26
 	timeOf := func(unit string, n int) time.Duration {
 		text := strings.Repeat(unit, n/len(unit))
 		best := time.Duration(1<<63 - 1)
@@ -261,7 +278,7 @@ func TestCompiledStaysLinear(t *testing.T) {
 		}
 		return best
 	}
-	// The last one is a match at every byte, refused at once.
+	// The last one is a match at every byte, refused when the budget is spent.
 	for _, unit := range []string{"a", "ab ", "x"} {
 		small, big := timeOf(unit, 64<<10), timeOf(unit, 1<<20)
 		t.Logf("%.8q: 64 KiB %v, 1 MiB %v", unit, small, big)
@@ -282,6 +299,9 @@ func FuzzCompile(f *testing.F) {
 		s, err := Compile(Kinds, []Pattern{{"p", expr}})
 		if err != nil {
 			return
+		}
+		if n := s.patterns[0].size; n > MaxProgram {
+			t.Fatalf("%q: accepted with %d instructions", expr, n)
 		}
 		ms, err := s.Scan(text)
 		if err != nil {
