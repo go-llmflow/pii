@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"regexp/syntax"
-	"slices"
 	"sort"
+	"unicode/utf8"
 )
 
 const (
@@ -25,9 +25,12 @@ const (
 	MaxPatterns = 64
 	// MaxExprLen is the longest expression of a pattern, in bytes.
 	MaxExprLen = 1 << 10
-	// MaxProgram is the most instructions the regexp/syntax program of one
-	// pattern may have. A repetition count is bounded at 1000 by
-	// regexp/syntax itself.
+	// MaxNameLen is the longest name of a pattern, in bytes: a mask may write
+	// it once per match.
+	MaxNameLen = 64
+	// MaxProgram is the most instructions one pattern may compile to, as
+	// estimated from the parsed expression, before anything is built from it.
+	// A repetition count is bounded at 1000 by regexp/syntax itself.
 	MaxProgram = 10_000
 	// MaxInput is the longest text, in bytes, searched for patterns or terms.
 	// One search of Go's regexp is linear in the text, at a cost proportional
@@ -35,22 +38,26 @@ const (
 	MaxInput = 1 << 20
 	// MaxMatches is the most occurrences of patterns and terms in one text.
 	MaxMatches = 10_000
-	// MaxRescan bounds what a pattern with an unbounded repetition (*, + or
-	// {n,}) costs beyond one pass. After each of its matches the search may
-	// read on to the end of the text, for a longer one that is preferred: "a+b|a"
-	// on a long run of "a" does. So such a pattern may match at most MaxRescan
-	// divided by the length of the text times (128 times in MaxInput bytes,
-	// MaxMatches times in 13 KiB). A pattern of bounded length has no such
-	// limit.
-	MaxRescan = 1 << 27
+	// MaxWork bounds the time of one Scan over all the patterns, in program
+	// instructions times bytes read. A pattern of p instructions reads the
+	// whole text once, and after each of its matches the search may read on,
+	// for a longer one that is preferred, as far as the longest match of the
+	// pattern: to the end of the text if it has *, + or {n,}, as "a+b|a" on a
+	// long run of "a" does. So a pattern costs p × (length of the text +
+	// matches × that distance), and the sum may not pass MaxWork. A pattern of
+	// 20 instructions with a + may match about 100 times in MaxInput bytes,
+	// and one of more than 2048 cannot search that much.
+	MaxWork int64 = 1 << 31
 )
 
 var (
 	// ErrInputTooLarge is Scan's refusal of a text longer than MaxInput.
 	ErrInputTooLarge = errors.New("pii: text is longer than MaxInput")
 	// ErrTooManyMatches is Scan's refusal of a text with more than
-	// MaxMatches occurrences, or more than MaxRescan allows a pattern.
-	ErrTooManyMatches = errors.New("pii: too many occurrences (MaxMatches, MaxRescan)")
+	// MaxMatches occurrences.
+	ErrTooManyMatches = errors.New("pii: too many occurrences (MaxMatches)")
+	// ErrTooMuchWork is Scan's refusal of a search that would pass MaxWork.
+	ErrTooMuchWork = errors.New("pii: patterns cost too much on this text (MaxWork)")
 )
 
 // Pattern is a caller's own kind of value: a regular expression in the syntax
@@ -60,24 +67,21 @@ type Pattern struct{ Name, Expr string }
 type pattern struct {
 	name string
 	re   *regexp.Regexp
-	// unbounded: the pattern has no longest match, see MaxRescan.
-	unbounded bool
-}
-
-// limit is the most matches p may have in a text of n > 0 bytes.
-func (p pattern) limit(n int) int {
-	if p.unbounded {
-		return min(MaxMatches, MaxRescan/n)
-	}
-	return MaxMatches
+	// size is the number of instructions of the program.
+	size int64
+	// longest is at least the length of the longest match, or MaxInput.
+	longest int
 }
 
 // Compile returns a Scanner for the given kinds and patterns. Unlike New, it
 // takes kinds as given: nil selects no built-in kind; pass Kinds for all.
 //
-// A pattern is refused when it has no name, when its expression is longer
-// than MaxExprLen, does not parse, compiles to more than MaxProgram
-// instructions, or can match the empty string.
+// A pattern is refused when it has no name or one longer than MaxNameLen,
+// when its expression is longer than MaxExprLen, does not parse, would
+// compile to more than MaxProgram instructions, or can match the empty
+// string. As in package regexp, the matches of one pattern do not overlap and
+// the first alternative that matches wins: "Bob|Bobby" matches "Bob" in
+// "Bobby".
 func Compile(kinds []Kind, pats []Pattern) (*Scanner, error) {
 	s := &Scanner{kinds: map[Kind]bool{}}
 	for _, k := range kinds {
@@ -92,7 +96,7 @@ func Compile(kinds []Kind, pats []Pattern) (*Scanner, error) {
 	for i, p := range pats {
 		c, err := compilePattern(p)
 		if err != nil {
-			return nil, fmt.Errorf("pii: pattern %d (%q): %w", i, p.Name, err)
+			return nil, fmt.Errorf("pii: pattern %d: %w", i, err)
 		}
 		s.patterns = append(s.patterns, c)
 	}
@@ -104,6 +108,9 @@ func compilePattern(p Pattern) (pattern, error) {
 	if p.Name == "" {
 		return none, errors.New("no name")
 	}
+	if len(p.Name) > MaxNameLen {
+		return none, fmt.Errorf("name of %d bytes, at most %d", len(p.Name), MaxNameLen)
+	}
 	if len(p.Expr) > MaxExprLen {
 		return none, fmt.Errorf("expression of %d bytes, at most %d", len(p.Expr), MaxExprLen)
 	}
@@ -111,25 +118,75 @@ func compilePattern(p Pattern) (pattern, error) {
 	if err != nil {
 		return none, err
 	}
-	// The size is read before regexp builds its matchers on the program.
-	// syntax.Compile returns no error for a parsed tree.
-	prog, _ := syntax.Compile(tree.Simplify())
-	if len(prog.Inst) > MaxProgram {
-		return none, fmt.Errorf("program of %d instructions, at most %d", len(prog.Inst), MaxProgram)
+	// The size is judged on the tree: a program too large is not built at all.
+	if instructions(tree) > MaxProgram {
+		return none, fmt.Errorf("more than %d instructions", MaxProgram)
 	}
 	if matchesEmpty(tree) {
 		return none, errors.New("can match the empty string")
 	}
+	// syntax.Compile returns no error for a parsed tree.
+	prog, _ := syntax.Compile(tree.Simplify())
 	re, err := regexp.Compile(p.Expr)
-	return pattern{p.Name, re, unbounded(tree)}, err
+	return pattern{p.Name, re, int64(len(prog.Inst)), longest(tree)}, err
 }
 
-// unbounded reports whether r has a repetition without an upper count.
-func unbounded(r *syntax.Regexp) bool {
-	if r.Op == syntax.OpStar || r.Op == syntax.OpPlus || r.Op == syntax.OpRepeat && r.Max < 0 {
-		return true
+// instructions estimates the size of the program of r, up to MaxProgram+1.
+func instructions(r *syntax.Regexp) int {
+	n := 2
+	switch r.Op {
+	case syntax.OpLiteral:
+		n = len(r.Rune)
+	case syntax.OpCharClass, syntax.OpAnyCharNotNL, syntax.OpAnyChar:
+		n = 1
+	case syntax.OpRepeat:
+		// Each copy takes one instruction to be optional.
+		n = 1
+	case syntax.OpAlternate:
+		n += len(r.Sub)
 	}
-	return slices.ContainsFunc(r.Sub, unbounded)
+	for _, sub := range r.Sub {
+		n = min(n+instructions(sub), MaxProgram+1)
+	}
+	if r.Op == syntax.OpRepeat {
+		// x{n,} is n copies and a loop.
+		times := r.Max
+		if times < 0 {
+			times = r.Min + 1
+		}
+		n = min(n*times, MaxProgram+1)
+	}
+	return n
+}
+
+// longest is at least the length in bytes of the longest match of r, or
+// MaxInput when there is none shorter.
+func longest(r *syntax.Regexp) int {
+	n := 0
+	switch r.Op {
+	case syntax.OpLiteral:
+		n = utf8.UTFMax * len(r.Rune)
+	case syntax.OpCharClass, syntax.OpAnyCharNotNL, syntax.OpAnyChar:
+		n = utf8.UTFMax
+	case syntax.OpStar, syntax.OpPlus:
+		return MaxInput
+	case syntax.OpAlternate:
+		for _, sub := range r.Sub {
+			n = max(n, longest(sub))
+		}
+		return n
+	}
+	for _, sub := range r.Sub {
+		n = min(n+longest(sub), MaxInput)
+	}
+	if r.Op == syntax.OpRepeat {
+		if r.Max < 0 {
+			return MaxInput
+		}
+		// Both factors are small enough for int64, not for a 32-bit int.
+		n = int(min(int64(n)*int64(r.Max), MaxInput))
+	}
+	return n
 }
 
 // matchesEmpty reports whether r can match without taking a byte, anywhere in
@@ -162,7 +219,8 @@ func matchesEmpty(r *syntax.Regexp) bool {
 }
 
 // Scan is Find with the refusals named. Only a scanner from Compile with
-// patterns, or from Phrases, refuses: ErrInputTooLarge, ErrTooManyMatches.
+// patterns, or from Phrases, refuses: ErrInputTooLarge, ErrTooManyMatches,
+// ErrTooMuchWork.
 func (s *Scanner) Scan(text string) ([]Match, error) {
 	if s.patterns == nil && s.phrases == nil {
 		return s.builtin(text), nil
@@ -171,15 +229,28 @@ func (s *Scanner) Scan(text string) ([]Match, error) {
 		return nil, ErrInputTooLarge
 	}
 	var own []Match
-	// A pattern takes no byte of an empty text, and limit divides by its length.
+	work := MaxWork
+	// A pattern takes no byte of an empty text, whose length divides below.
 	for i := 0; i < len(s.patterns) && text != ""; i++ {
 		p := s.patterns[i]
-		allowed := min(p.limit(len(text)), MaxMatches-len(own))
+		pass := p.size * int64(len(text))
+		if pass > work {
+			return nil, ErrTooMuchWork
+		}
+		// What one more match may cost; a pattern that matches nothing at
+		// all has a longest match of 0.
+		each := p.size * int64(max(1, min(p.longest, len(text))))
+		left := MaxMatches - len(own)
+		allowed := int(min(int64(left), (work-pass)/each))
 		// One more than is allowed is enough to refuse.
 		found := p.re.FindAllStringIndex(text, allowed+1)
 		if len(found) > allowed {
+			if allowed < left {
+				return nil, ErrTooMuchWork
+			}
 			return nil, ErrTooManyMatches
 		}
+		work -= pass + int64(len(found))*each
 		for _, at := range found {
 			own = append(own, Match{Kind: Custom, Start: at[0], End: at[1], Name: p.name})
 		}

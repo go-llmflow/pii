@@ -2,6 +2,8 @@ package pii
 
 import (
 	"errors"
+	"regexp/syntax"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,7 +28,10 @@ func TestCompileRefuses(t *testing.T) {
 		{"n", "(", "missing closing )"},
 		{"n", "a{1001}", "invalid repeat count"},
 		{"n", "(a{100}){100}", "invalid repeat count"},
-		{"n", strings.Repeat("a{1000}", 11), "instructions, at most 10000"},
+		{"n", strings.Repeat("a{1000}", 11), "more than 10000 instructions"},
+		{"n", "(?:" + strings.Repeat("a?", 500) + "){1000}", "more than 10000 instructions"},
+		{"n", "(?:" + strings.Repeat("a?", 500) + "){1000,}", "more than 10000 instructions"},
+		{strings.Repeat("n", MaxNameLen+1), "a", "at most 64"},
 		{"n", "", "empty string"},
 		{"n", "a*", "empty string"},
 		{"n", "a?", "empty string"},
@@ -146,32 +151,96 @@ func TestScanBounds(t *testing.T) {
 	}
 }
 
-// TestRescanBound: a pattern without a longest match may read to the end of
-// the text after each match, so its matches are bounded by the length of the
-// text.
-func TestRescanBound(t *testing.T) {
-	pad := func(unit string, n int) string {
-		return strings.Repeat(unit, n) + strings.Repeat(" ", MaxInput-n*len(unit))
+// TestInstructionsAllocation: a program too large is refused without being
+// built (it took 205 MiB to build the first of these).
+func TestInstructionsAllocation(t *testing.T) {
+	expr := "(?:" + strings.Repeat("a?", 500) + "){1000}"
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Compile(nil, []Pattern{{"p", expr}})
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; err == nil || got > 8<<20 {
+		t.Errorf("%d bytes allocated, %v", got, err)
 	}
-	most := MaxRescan / MaxInput
+}
+
+// TestLongest holds the distance a search may read after a match.
+func TestLongest(t *testing.T) {
 	for _, c := range []struct {
-		expr      string
-		unbounded bool
+		expr string
+		want int
 	}{
-		{"a+b|a", true},
-		{"a(?:x*y)?", true},
-		{"(?:a|x{2,})", true},
-		{"a{1,1000}b|a", false},
-		{"a", false},
+		{"abc", 12},
+		{"a[0-9].", 12},
+		{"ab|cdef|g", 16},
+		{"(?:ab){3,5}", 40},
+		{"a?", 4},
+		{"a+b", MaxInput},
+		{"xa*", MaxInput},
+		{"a{2,}", MaxInput},
+		{strings.Repeat("(?:.{1000}){1}", 2) + ".{1000}", 12000},
+		{"(?:(?:.{10}){10}){10}", 4000},
+		{`\b`, 0},
 	} {
-		s := mustCompile(t, nil, Pattern{"p", c.expr})
-		if _, err := s.Scan(pad("a", most)); err != nil {
-			t.Errorf("%q: %d matches: %v", c.expr, most, err)
+		tree, err := syntax.Parse(c.expr, syntax.Perl)
+		if err != nil {
+			t.Fatal(err)
 		}
-		_, err := s.Scan(pad("a", most+1))
-		if got := errors.Is(err, ErrTooManyMatches); got != c.unbounded {
-			t.Errorf("%q: %d matches: %v", c.expr, most+1, err)
+		if got := longest(tree); got != c.want {
+			t.Errorf("%q: %d, want %d", c.expr, got, c.want)
 		}
+	}
+}
+
+// TestWorkBound: the matches of a pattern are bounded by what searching again
+// after each of them may cost.
+func TestWorkBound(t *testing.T) {
+	pad := func(n int) string { return strings.Repeat("a", n) + strings.Repeat(" ", MaxInput-n) }
+	for _, expr := range []string{"a+b|a", "a(?:x*y)?", "(?:a|x{2,})"} {
+		s := mustCompile(t, nil, Pattern{"p", expr})
+		size := s.patterns[0].size
+		most := int((MaxWork - size*MaxInput) / (size * MaxInput))
+		if ms, err := s.Scan(pad(most)); err != nil || len(ms) != 1 && len(ms) != most {
+			t.Errorf("%q: %d matches: %d, %v", expr, most, len(ms), err)
+		}
+		if _, err := s.Scan(pad(most + 1)); !errors.Is(err, ErrTooMuchWork) {
+			t.Errorf("%q: %d matches: %v", expr, most+1, err)
+		}
+	}
+	// A pattern of bounded length reads no further than its longest match.
+	if _, err := mustCompile(t, nil, Pattern{"p", "a{1,9}b|a"}).Scan(pad(MaxMatches)); err != nil {
+		t.Error(err)
+	}
+	// One pass over the text may cost too much, with no match at all.
+	wide := Pattern{"w", "(?s)(?:.{0,1000}.{0,1000}.{0,1000}.{0,1000})b"}
+	if _, err := mustCompile(t, nil, wide).Scan(pad(0)); !errors.Is(err, ErrTooMuchWork) {
+		t.Error(err)
+	}
+	// The pass is refused from the first byte too many, before any search: the
+	// bytes over are fewer than one match may cost, and nothing matches.
+	long := mustCompile(t, nil, Pattern{"l", "z{1000}z{1000}z{100}"})
+	fits := int(MaxWork / long.patterns[0].size)
+	if _, err := long.Scan(pad(0)[:fits]); err != nil {
+		t.Error(err)
+	}
+	if _, err := long.Scan(pad(0)[:fits+1]); !errors.Is(err, ErrTooMuchWork) {
+		t.Error(err)
+	}
+	// The patterns share the budget.
+	one := Pattern{"p", strings.Repeat("z", 100)}
+	many := make([]Pattern, MaxPatterns)
+	for i := range many {
+		many[i] = one
+	}
+	if _, err := mustCompile(t, nil, one).Scan(pad(0)); err != nil {
+		t.Error(err)
+	}
+	if _, err := mustCompile(t, nil, many...).Scan(pad(0)); !errors.Is(err, ErrTooMuchWork) {
+		t.Error(err)
+	}
+	// A pattern that nothing matches.
+	if ms, err := mustCompile(t, nil, Pattern{"p", `[^\x00-\x{10FFFF}]`}).Scan("a"); err != nil || len(ms) != 0 {
+		t.Error(ms, err)
 	}
 }
 
@@ -192,9 +261,8 @@ func TestCompiledStaysLinear(t *testing.T) {
 		}
 		return best
 	}
-	// The last one has an x every 4 KiB: within MaxRescan at 64 KiB, at it at
-	// 512 KiB, past it (and refused at once) beyond.
-	for _, unit := range []string{"a", "ab ", "x" + strings.Repeat("x", 4095)} {
+	// The last one is a match at every byte, refused at once.
+	for _, unit := range []string{"a", "ab ", "x"} {
 		small, big := timeOf(unit, 64<<10), timeOf(unit, 1<<20)
 		t.Logf("%.8q: 64 KiB %v, 1 MiB %v", unit, small, big)
 		if big > 64*small+100*time.Millisecond {
@@ -217,6 +285,10 @@ func FuzzCompile(f *testing.F) {
 		}
 		ms, err := s.Scan(text)
 		if err != nil {
+			// A refusal covers the whole text.
+			if got := s.Find(text); !slices.Equal(got, []Match{{Kind: Refused, Start: 0, End: len(text)}}) {
+				t.Fatalf("%q on %q: %v, and Find returns %+v", expr, text, err, got)
+			}
 			return
 		}
 		covered := make([]bool, len(text))

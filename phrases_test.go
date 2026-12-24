@@ -1,12 +1,15 @@
 package pii
 
 import (
+	"bytes"
 	"errors"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 func mustPhrases(t testing.TB, o Fold, terms ...string) *Scanner {
@@ -34,6 +37,15 @@ func TestPhrasesRefuses(t *testing.T) {
 	}
 	mustPhrases(t, Fold{}, many[:MaxTerms]...)
 	mustPhrases(t, Fold{}, long[1:], "\u0301")
+	// U+FDFA is 3 bytes and folds to 33.
+	wide := make([]string, MaxFolded/(33*84)+1)
+	for i := range wide {
+		wide[i] = strings.Repeat("\ufdfa", 84)
+	}
+	if _, err := Phrases(wide, Fold{}); err == nil {
+		t.Error("too many folded bytes accepted")
+	}
+	mustPhrases(t, Fold{}, wide[1:]...)
 }
 
 func TestPhrasesFind(t *testing.T) {
@@ -66,6 +78,23 @@ func TestPhrasesFind(t *testing.T) {
 		{[]string{"xa b", "b"}, Fold{WholeWord: true}, "yxa b", "yxa *"},
 		{[]string{"a"}, Fold{}, "\xffa\xff", "\xff*\xff"},
 		{[]string{"a"}, Fold{}, "", ""},
+		// Folding case loses nothing: the orbit of the Greek iota holds a mark.
+		{[]string{"Γεωργ"}, Fold{Case: true}, "Γεωργίου Γεωργιου", "*ίου *ιου"},
+		{[]string{"Κα"}, Fold{Case: true, Diacritics: true}, "Και ΚΑΙ", "*ι *Ι"},
+		{[]string{"α\u0345"}, Fold{Case: true}, "ᾳ ᾼ", "* *"},
+		// Marks in another order are the same marks.
+		{[]string{"ệ"}, Fold{}, "ệ ê\u0323 e\u0302\u0323 ẹ\u0302.", "* * * *."},
+		{[]string{"Việt"}, Fold{Case: true, WholeWord: true}, "VIÊ\u0323T.", "*."},
+		{[]string{"ậ"}, Fold{}, "â\u0323x", "*x"},
+		{[]string{"a\u0323"}, Fold{}, "a\u0302\u0323 a\u0323\u0302", "a\u0302\u0323 a\u0323\u0302"},
+		{[]string{"\u0301"}, Fold{}, "a\u0301\u0323", "a*\u0323"},
+		// Enclosing marks are diacritics too.
+		{[]string{"Durand"}, Fold{Diacritics: true}, "Durand\u20dd.", "*."},
+		{[]string{"Durand"}, Fold{}, "Durand\u20dd", "Durand\u20dd"},
+		// A whole word is judged on the text, not on its decomposition.
+		{[]string{"Acme"}, Fold{WholeWord: true}, "Acme™ Acme² Acmeé ™Acme éAcme", "*™ *² Acmeé ™* éAcme"},
+		{[]string{"f"}, Fold{WholeWord: true}, "ﬁ f", "ﬁ *"},
+		{[]string{"i"}, Fold{WholeWord: true}, "ﬁ i", "ﬁ *"},
 	} {
 		s := mustPhrases(t, c.o, c.terms...)
 		ms := s.Find(c.text)
@@ -102,6 +131,9 @@ func FuzzPhrasesOffsets(f *testing.F) {
 	f.Add("\u1100", "각", false, false, false)
 	f.Add("a\u0308", "ä a\u0308\u0323", false, false, true)
 	f.Add("1", "½ ① 1\ufdfa", true, true, true)
+	f.Add("Γεωργ", "Γεωργίου ᾳ", true, false, false)
+	f.Add("ệ", "ê\u0323 e\u0302\u0323", false, false, true)
+	f.Add("Acme", "Acme™ Acme\u20dd", false, true, true)
 	f.Fuzz(func(t *testing.T, term, text string, fc, fd, fw bool) {
 		o := Fold{Case: fc, Diacritics: fd, WholeWord: fw}
 		s, err := Phrases([]string{term}, o)
@@ -120,6 +152,37 @@ func FuzzPhrasesOffsets(f *testing.F) {
 				t.Fatalf("%q in %q with %+v: match %+v after %d", term, text, o, m, end)
 			}
 			end = m.End
+		}
+		// The first match is a whole occurrence: it folds to what holds the term.
+		if len(ms) > 0 {
+			want, _ := s.phrases.fold(term)
+			got, _ := s.phrases.fold(text[ms[0].Start:ms[0].End])
+			if !bytes.Contains(got, want) {
+				t.Fatalf("%q in %q with %+v: %+v folds to %q, not %q", term, text, o, ms[0], got, want)
+			}
+		}
+		// Folding case as well loses nothing.
+		if !fc {
+			wider := o
+			wider.Case = true
+			all, err := mustPhrases(t, wider, term).Scan(text)
+			if err != nil {
+				return
+			}
+			for _, m := range ms {
+				for i := m.Start; i < m.End; i++ {
+					if !slices.ContainsFunc(all, func(a Match) bool { return a.Start <= i && i < a.End }) {
+						t.Fatalf("%q in %q with %+v: byte %d lost by folding case", term, text, o, i)
+					}
+				}
+			}
+		}
+		// Canonically equivalent texts are one.
+		if utf8.ValidString(text) {
+			other, err := s.Scan(norm.NFD.String(text))
+			if err == nil && (len(other) == 0) != (len(ms) == 0) {
+				t.Fatalf("%q in %q with %+v: %d matches, %d once decomposed", term, text, o, len(ms), len(other))
+			}
 		}
 		// A term is found where it is written as such, on a word of its own.
 		if at := " " + term + " "; utf8.ValidString(text) && len(text) < 1<<10 {
