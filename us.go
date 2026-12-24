@@ -79,7 +79,13 @@ var nanpRE = regexp.MustCompile(`(?:\+?1[ .-]?)?(?:\([2-9][0-9]{2}\)[ .-]?[2-9][
 func findNANP(s string) []Match {
 	var out []Match
 	scan(nanpRE, nanpClass, s, true, func(a, b int) (int, bool) {
-		if gluedBefore(s, a) || before(s, a) == '+' || gluedAfter(s, b) || !nanpCodes(s[a:b]) {
+		// "(" and "+" start a number whatever precedes them: "call(212)".
+		if isDigit(s[a]) && (gluedBefore(s, a) || before(s, a) == '+') {
+			return 0, false
+		}
+		// Letters after it do not hide it ("x56", "ext. 5"), as for Phone.
+		c := after(s, b)
+		if isDigit(c) || (c == '.' || c == '-') && isDigit(after(s, b+1)) || !nanpCodes(s[a:b]) {
 			return 0, false
 		}
 		out = append(out, Match{Kind: PhoneNANP, Start: a, End: b})

@@ -28,7 +28,7 @@ func TestLongRunsStayLinear(t *testing.T) {
 		}
 		return best
 	}
-	for _, unit := range []string{"0", "1 ", "+1", "a", "a@", "1.", ":", "::1", "FR", "4111 ", "0-", "+33 6 ", "123-45-", "212 555-", "(212) "} {
+	for _, unit := range []string{"0", "1 ", "+1", "a", "a@", "1.", ":", "::1", "FR", "4111 ", "0-", "+33 6 ", "123-45-", "212 555-", "(212) ", "+1 212 555 1234 646 ", "123-45-6789 212-555-1234 "} {
 		small, big := timeOf(unit, 128<<10), timeOf(unit, 2<<20)
 		t.Logf("%q: 128 KiB %v, 2 MiB %v", unit, small, big)
 		if big > 64*small+100*time.Millisecond {

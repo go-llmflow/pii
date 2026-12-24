@@ -224,6 +224,7 @@ func FuzzFind(f *testing.F) {
 	f.Add("1840576451089" + nirKey("1840576451089") + " 275092B012345" + nirKey("275092B012345"))
 	f.Add("+33 (0)1 23 45 67 89 +1 202 555 0143")
 	f.Add("123-45-6789 (212) 555-1234 212 555 0612 34 56 78 123456789")
+	f.Add("001-01-0001.(200)2000000 +1 212 555 1234 646 555 9999 123456789.")
 	s := New()
 	old := New(IBAN, NIR, Card, Email, IPv6, IPv4, Phone)
 	f.Fuzz(func(t *testing.T, text string) {
@@ -239,18 +240,29 @@ func FuzzFind(f *testing.F) {
 		if was := old.Find(text); !slices.Equal(rest, was) {
 			t.Fatalf("%q: %+v without the US kinds, %+v with them", text, was, rest)
 		}
+		// Marked byte by byte: the checks stay linear on the fuzzer's long texts.
+		inSSN, covered := make([]bool, len(text)), make([]bool, len(text))
+		for _, u := range findSSN(text) {
+			for i := u.Start; i < u.End; i++ {
+				inSSN[i] = true
+			}
+		}
 		end := 0
 		for _, m := range ms {
 			if m.Start < end || m.End <= m.Start || m.End > len(text) || m.End-m.Start > MaxLen {
 				t.Fatalf("bad match %+v after %d", m, end)
 			}
 			end = m.End
+			for i := m.Start; i < m.End; i++ {
+				covered[i] = true
+			}
 			// Every checksum-validated match re-validates on its own.
 			v := strings.NewReplacer(" ", "", "-", "").Replace(text[m.Start:m.End])
 			switch m.Kind {
 			case SSN:
-				if !ValidSSN(v) {
-					t.Fatalf("SSN %q does not validate", v)
+				// The whole number, or what another kind left of it.
+				if slices.Contains(inSSN[m.Start:m.End], false) {
+					t.Fatalf("SSN %q is not part of one", v)
 				}
 			case IBAN:
 				if !ValidIBAN(v) {
@@ -263,6 +275,14 @@ func FuzzFind(f *testing.F) {
 			case Card:
 				if !ValidCard(v) {
 					t.Fatalf("card %q does not validate", v)
+				}
+			}
+		}
+		// No digit of a US number stays in clear.
+		for _, u := range append(findSSN(text), findNANP(text)...) {
+			for i := u.Start; i < u.End; i++ {
+				if isDigit(text[i]) && !covered[i] {
+					t.Fatalf("%q: byte %d of %+v is in clear: %+v", text, i, u, ms)
 				}
 			}
 		}

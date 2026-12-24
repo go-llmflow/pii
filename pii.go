@@ -83,13 +83,17 @@ func New(kinds ...Kind) *Scanner {
 
 // Find returns the matches in text, ordered by position and without overlap.
 // Where two candidates overlap, the one that starts first wins, then the
-// longer one, then the one earlier in Kinds. Two exceptions: a shortened
+// longer one, then the one earlier in Kinds. One exception: a shortened
 // phone number (see findPhone) gives way to any other that overlaps it, so
-// that shortening one value never leaves part of another in clear; and SSN
-// and PhoneNANP give way to the other kinds, so that asking for them never
-// uncovers anything those would mask.
+// that shortening one value never leaves part of another in clear.
+//
+// SSN and PhoneNANP are placed last, in what the other kinds leave: those are
+// found exactly as without them. Where one of them overlaps an SSN or a
+// PhoneNANP, what it leaves of that value is a match of its own, so a match
+// of these two kinds may be only part of a value.
 func (s *Scanner) Find(text string) []Match {
 	var all []candidate
+	var us []Match
 	for _, k := range Kinds {
 		if !s.kinds[k] {
 			continue
@@ -98,24 +102,15 @@ func (s *Scanner) Find(text string) []Match {
 			all = append(all, wf(text)...)
 			continue
 		}
+		if k == SSN || k == PhoneNANP {
+			us = append(us, finders[k](text)...)
+			continue
+		}
 		for _, m := range finders[k](text) {
-			lvl := uint8(0)
-			if k == SSN || k == PhoneNANP {
-				lvl = levelUS
-			}
-			all = append(all, candidate{Match: m, level: lvl})
+			all = append(all, candidate{Match: m})
 		}
 	}
-	sort.Slice(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		if a.Start != b.Start {
-			return a.Start < b.Start
-		}
-		if a.End != b.End {
-			return a.End > b.End
-		}
-		return rank[a.Kind] < rank[b.Kind]
-	})
+	sort.Slice(all, func(i, j int) bool { return precedes(all[i].Match, all[j].Match) })
 	var out []Match
 	var last uint8
 	end := 0
@@ -130,6 +125,50 @@ func (s *Scanner) Find(text string) []Match {
 		out = append(out, c.Match)
 		last, end = c.level, c.End
 	}
+	return fill(text, out, us)
+}
+
+// precedes orders candidates: by position, the longer first, then by Kinds.
+func precedes(a, b Match) bool {
+	if a.Start != b.Start {
+		return a.Start < b.Start
+	}
+	if a.End != b.End {
+		return a.End > b.End
+	}
+	return rank[a.Kind] < rank[b.Kind]
+}
+
+// fill adds to out, ordered and without overlap, what it leaves uncovered of
+// each match of us, where that holds a digit. One pass over both.
+func fill(text string, out, us []Match) []Match {
+	if len(us) == 0 {
+		return out
+	}
+	sort.Slice(us, func(i, j int) bool { return precedes(us[i], us[j]) })
+	var add []Match
+	done, i := 0, 0 // the end of what us covers so far; the next of out
+	for _, u := range us {
+		for at := max(u.Start, done); at < u.End; {
+			for i < len(out) && out[i].End <= at {
+				i++
+			}
+			stop, next := u.End, u.End
+			if i < len(out) && out[i].Start < u.End {
+				stop, next = max(out[i].Start, at), out[i].End
+			}
+			if strings.ContainsAny(text[at:stop], "0123456789") {
+				add = append(add, Match{Kind: u.Kind, Start: at, End: stop})
+			}
+			at = next
+		}
+		done = max(done, u.End)
+	}
+	if len(add) == 0 {
+		return out
+	}
+	out = append(out, add...)
+	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out
 }
 
@@ -140,13 +179,8 @@ type candidate struct {
 	level uint8
 }
 
-const (
-	// levelShort is a phone number shortened to stop before another value.
-	levelShort = 1
-	// levelUS is SSN and PhoneNANP, which never take anything from the kinds
-	// of v0.2: what those masked stays masked.
-	levelUS = 2
-)
+// levelShort is a phone number shortened to stop before another value.
+const levelShort = 1
 
 // Mask returns text with each match replaced by repl(m). The matches must
 // be ordered and must not overlap, as Find returns them.

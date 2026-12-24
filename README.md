@@ -35,11 +35,11 @@ A recogniser that has a check digit uses it, so that its match is a value that c
 
 When two candidates overlap, the one that starts first wins, then the longer one, then the checksum-validated kind. There is one exception. A phone number that was shortened to end before a separator (`+10000010` in `+10000010 0100000000`) gives way to any candidate that overlaps it. That way, shortening one value never leaves part of another in clear.
 
-`nanp` and `ssn` (since v0.3.0) give way to every other kind that overlaps them, so the other kinds find exactly what they found without them. `New()` with no argument asks for every kind, these two included: a caller that upgrades and wants only the v0.2 set must list it.
+`nanp` and `ssn` (since v0.3.0) are placed last, in what the other kinds leave, so those find exactly what they found without them. Where another kind overlaps an SSN or a NANP number, what it leaves of that value is masked too, so a match of these two kinds may be only part of a value: `+1 212 555 1234 646 555 9999` is a `phone` followed by a `nanp` holding ` 555 9999`. `New()` with no argument asks for every kind, these two included: a caller that upgrades and wants only the v0.2 set must list it.
 
 The SSN rules were read in [Wikipedia](https://en.wikipedia.org/wiki/Social_Security_number) (the SSA's own page refused automated fetches), the numbering plan's in [Wikipedia](https://en.wikipedia.org/wiki/North_American_Numbering_Plan).
 
-A candidate that is refused (preceded by a letter or digit, followed by a digit, failing its checksum) does not hide one that overlaps it: the search resumes just after its start. Since v0.2.0; v0.1.0 resumed after its end, and `FuzzFind` found numbers left in clear after masking.
+A candidate that is refused (preceded by a letter or digit, followed by a digit, failing its checksum) does not hide one that overlaps it: the search resumes just after its start. A `nanp` number is less strict: letters after it do not hide it (`212-555-1234x56`), and one that starts with `(` or `+` is found whatever precedes it (`call(212) 555-1234`). Since v0.2.0; v0.1.0 resumed after its end, and `FuzzFind` found numbers left in clear after masking.
 
 A neighbouring character no longer hides a value (security audit of v0.2.1, fixed in v0.2.2): an address after dots (`...john.doe@x.org`), an IPv6 address after a glued label (`IPv6:2001:db8::1`, `host:fe80::1`) or before a closing colon (`2001:db8::1:`), and an IBAN typed in lower case (`fr76 3000 ...`, read as capitals) are found. A start inside a longer number (after a digit or a dot) is still not tried, so that a card or phone number overlapping it is never cut.
 
@@ -65,7 +65,7 @@ A neighbouring character no longer hides a value (security audit of v0.2.1, fixe
 | nanp | 0 |
 | ssn | 1: `552100554`, a SIREN number written without spaces |
 
-Neither can be checked. A guardrail that masks phone numbers will also mask 10-digit references starting with 0, and one that masks SSNs will mask most 9-digit references.
+Neither can be checked. A guardrail that masks phone numbers will also mask 10-digit references starting with 0, and one that masks SSNs will mask most 9-digit references. The `nanp` zero holds for this corpus: ten digits spaced like a number, such as `sizes 200 300 4000`, are masked.
 
 ## Security
 
@@ -73,6 +73,7 @@ The input is untrusted (prompts and model output). Every regular expression runs
 
 - matches are ordered and within bounds;
 - every checksum-validated match re-validates on its own;
+- the other kinds find the same with or without `nanp` and `ssn`, and no digit of an SSN or a NANP number is left in clear;
 - masking twice gives the same result as masking once.
 
 RE2 is not enough on its own. **v0.1.0 was quadratic on long runs of digits**, and should be upgraded:
@@ -80,7 +81,7 @@ RE2 is not enough on its own. **v0.1.0 was quadratic on long runs of digits**, a
 - the card recogniser tried every end of an unbounded candidate;
 - 1 MiB of `1 1 1 …` took 11 min 56 s (measured 2026-10-26, on a loaded machine).
 
-Since v0.2.0 card candidates are bounded at 19 digits. Patterns of bounded length are searched in 512-byte windows, and positions that cannot start a match are skipped. `TestLongRunsStayLinear` checks the growth from 128 KiB to 2 MiB on fifteen adversarial inputs: linear is ×16, and the test fails above ×64.
+Since v0.2.0 card candidates are bounded at 19 digits. Patterns of bounded length are searched in 512-byte windows, and positions that cannot start a match are skipped. `TestLongRunsStayLinear` checks the growth from 128 KiB to 2 MiB on seventeen adversarial inputs: linear is ×16, and the test fails above ×64.
 
 The tests also run with `GOARCH=386`.
 

@@ -563,8 +563,10 @@ func findIPv6(s string) []Match {
 					}
 				}
 				// A colon that was trimmed closes the address, as it does a
-				// sentence; it is no part of a longer address.
-				if c := after(s, e); isAlnum(c) || c == ':' && e == b || c == '.' && isDigit(after(s, e+1)) {
+				// sentence; it is no part of a longer address. After an IPv4
+				// tail the candidate never holds that colon, and nothing else
+				// of an address can follow one.
+				if c := after(s, e); isAlnum(c) || c == ':' && e == b && !strings.Contains(cand, ".") || c == '.' && isDigit(after(s, e+1)) {
 					continue
 				}
 				if ip, err := netip.ParseAddr(cand); err != nil || !ip.Is6() || ip.Zone() != "" {

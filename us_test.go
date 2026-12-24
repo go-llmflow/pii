@@ -2,9 +2,29 @@ package pii
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"testing"
 )
+
+// TestFillCost: placing the US kinds costs nothing when there are none, and
+// no more than ordering them when the other kinds cover them all.
+func TestFillCost(t *testing.T) {
+	text := "0123456789"
+	out := []Match{{Kind: Phone, Start: 0, End: 10}}
+	us := []Match{{Kind: SSN, Start: 0, End: 9}}
+	// Empty but not nil: handing that to sort.Slice would allocate.
+	none := []Match{}
+	if n := testing.AllocsPerRun(100, func() { fill(text, out, none) }); n != 0 {
+		t.Errorf("nothing to place: %v allocations", n)
+	}
+	sorting := testing.AllocsPerRun(100, func() {
+		sort.Slice(us, func(i, j int) bool { return precedes(us[i], us[j]) })
+	})
+	if n := testing.AllocsPerRun(100, func() { fill(text, out, us) }); n != sorting {
+		t.Errorf("all covered: %v allocations, ordering alone %v", n, sorting)
+	}
+}
 
 func TestSSNAndNANP(t *testing.T) {
 	cases := []struct{ text, want string }{
@@ -26,7 +46,15 @@ func TestSSNAndNANP(t *testing.T) {
 		{"2125551234 112-555-1234 212-155-1234 911-555-1234 212-911-1234", ""},
 		{"3.212-555-1234 212-555-12345 212-555-1234-5 x212-555-1234", ""},
 		// An older kind wins over a newer one that overlaps it.
-		{"212 555 0612 34 56 78", "phone=0612 34 56 78"},
+		{"212 555 0612 34 56 78", "nanp=212 555 ,phone=0612 34 56 78"},
+		// ... and what it leaves of the newer value is still masked, on either
+		// side, also when it displaced the older kind that hid it.
+		{"+1 212 555 1234 646 555 9999", "phone=+1 212 555 1234 646,nanp= 555 9999"},
+		{"+1 212 555 1234 646 555 9999 123456789.", "nanp=+1 212 555 1234,card=646 555 9999 123456789"},
+		// "(" starts a number; letters after one do not hide it.
+		{"001-01-0001.(200)2000000", "ssn=001-01-0001,nanp=(200)2000000"},
+		{"call(212) 555-1234", "nanp=(212) 555-1234"},
+		{"212-555-1234x56 (212) 555-1234ext. 5", "nanp=212-555-1234,nanp=(212) 555-1234"},
 	}
 	s := New()
 	for _, tc := range cases {
