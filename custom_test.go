@@ -98,6 +98,23 @@ func TestCompileFinds(t *testing.T) {
 	}
 }
 
+// TestPrecedes holds the order by value: position first, whatever the lengths,
+// then the longer, then the order of Kinds.
+func TestPrecedes(t *testing.T) {
+	at := func(k Kind, start, end int) Match { return Match{Kind: k, Start: start, End: end} }
+	for _, c := range []struct {
+		first, then Match
+	}{
+		{at(Custom, 0, 2), at(Custom, 1, 9)},
+		{at(Custom, 0, 9), at(Custom, 0, 2)},
+		{at(IBAN, 0, 2), at(Card, 0, 2)},
+	} {
+		if !precedes(c.first, c.then) || precedes(c.then, c.first) {
+			t.Errorf("%+v does not come before %+v", c.first, c.then)
+		}
+	}
+}
+
 func TestScanBounds(t *testing.T) {
 	refused := func(s *Scanner, text string, want error) {
 		t.Helper()
