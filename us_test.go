@@ -72,6 +72,10 @@ func TestSSNAndNANP(t *testing.T) {
 		// After a ":" that is not inside an address, it does.
 		{"tel:212-555-1234", "nanp=212-555-1234"},
 		{"10.0.0.1:212-555-1234", "ipv4=10.0.0.1,nanp=212-555-1234"},
+		// "::" and digits alone is an address too, but punctuation before a
+		// number is likelier: nothing of the number is left in clear.
+		{"SSN ::123-45-6789", "ipv6=::123,ssn=-45-6789"},
+		{"tel ::212-555-1234", "ipv6=::212,nanp=-555-1234"},
 		// An address after a "." is none, so nothing is masked there and the
 		// number still runs on into it.
 		{"212-555-1234.192.168.0.1", ""},

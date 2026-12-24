@@ -63,12 +63,17 @@ func findSSNBeside(s string, masked []Match) []Match {
 // a value ("SSN...123-45-6789"), nor does a "." or "-" after a value another
 // kind masks (a card number, a dash, a phone number), unless the number itself
 // would start inside that value ("192.168.1.250 200 5120"). So does a number
-// after a ":" inside one, the last group of an IPv6 address.
+// after a ":" inside one, the last group of an IPv6 address, unless the value
+// holds nothing but "::" before the number: "SSN ::123-45-6789" is punctuation
+// and an SSN far more likely than an address and a reference.
 func gluedBefore(s string, i int, masked []Match) bool {
 	c := before(s, i)
+	if c == ':' {
+		k := startOf(masked, i)
+		return k >= 0 && k < i && s[k:i] != "::"
+	}
 	return isAlnum(c) ||
-		(c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && (!within(masked, i-2) || within(masked, i)) ||
-		c == ':' && within(masked, i-1) && within(masked, i)
+		(c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && (!within(masked, i-2) || within(masked, i))
 }
 
 // gluedAfter is the same on the other side.
@@ -83,11 +88,17 @@ func joinedAfter(s string, i int, masked []Match) bool {
 	return (c == '.' || c == '-') && isDigit(after(s, i+1)) && !within(masked, i+1)
 }
 
-// within reports whether byte i is part of a match of m, ordered and without
-// overlap.
-func within(m []Match, i int) bool {
+// within reports whether byte i is part of a match of m.
+func within(m []Match, i int) bool { return startOf(m, i) >= 0 }
+
+// startOf is where the match of m holding byte i starts, or -1. The matches are
+// ordered and do not overlap.
+func startOf(m []Match, i int) int {
 	k := sort.Search(len(m), func(k int) bool { return m[k].End > i })
-	return k < len(m) && m[k].Start <= i
+	if k < len(m) && m[k].Start <= i {
+		return m[k].Start
+	}
+	return -1
 }
 
 // ---- North American Numbering Plan ----
