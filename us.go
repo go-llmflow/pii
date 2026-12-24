@@ -62,7 +62,8 @@ func findSSNBeside(s string, masked []Match) []Match {
 // version, a longer dashed reference). Punctuation after a word does not hide
 // a value ("SSN...123-45-6789"), nor does a "." or "-" after a value another
 // kind masks (a card number, a dash, a phone number), unless the number itself
-// would start inside that value ("192.168.1.250 200 5120"). So does a number
+// would start inside an address ("192.168.1.250 200 5120"): a phone or card
+// match may swallow the "1." of the next number. So does a number
 // after a ":" inside one, the last group of an IPv6 address, unless the value
 // holds nothing but "::" before the number: "SSN ::123-45-6789" is punctuation
 // and an SSN far more likely than an address and a reference.
@@ -73,7 +74,13 @@ func gluedBefore(s string, i int, masked []Match) bool {
 		return k >= 0 && k < i && s[k:i] != "::"
 	}
 	return isAlnum(c) ||
-		(c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && (!within(masked, i-2) || within(masked, i))
+		(c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && (!within(masked, i-2) || inAddress(masked, i))
+}
+
+// inAddress reports whether byte i is part of an IP address of m.
+func inAddress(m []Match, i int) bool {
+	k := indexOf(m, i)
+	return k >= 0 && (m[k].Kind == IPv4 || m[k].Kind == IPv6)
 }
 
 // gluedAfter is the same on the other side.
@@ -91,12 +98,20 @@ func joinedAfter(s string, i int, masked []Match) bool {
 // within reports whether byte i is part of a match of m.
 func within(m []Match, i int) bool { return startOf(m, i) >= 0 }
 
-// startOf is where the match of m holding byte i starts, or -1. The matches are
-// ordered and do not overlap.
+// startOf is where the match of m holding byte i starts, or -1.
 func startOf(m []Match, i int) int {
+	if k := indexOf(m, i); k >= 0 {
+		return m[k].Start
+	}
+	return -1
+}
+
+// indexOf is the index of the match of m holding byte i, or -1. The matches are
+// ordered and do not overlap.
+func indexOf(m []Match, i int) int {
 	k := sort.Search(len(m), func(k int) bool { return m[k].End > i })
 	if k < len(m) && m[k].Start <= i {
-		return m[k].Start
+		return k
 	}
 	return -1
 }

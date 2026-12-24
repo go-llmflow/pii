@@ -50,7 +50,7 @@ func TestSSNAndNANP(t *testing.T) {
 		// ... and what it leaves of the newer value is still masked, on either
 		// side, also when it displaced the older kind that hid it.
 		{"+1 212 555 1234 646 555 9999", "phone=+1 212 555 1234 646,nanp= 555 9999"},
-		{"+1 212 555 1234 646 555 9999 123456789.", "nanp=+1 212 555 1234,card=646 555 9999 123456789"},
+		{"+1 212 555 1234 646 555 9999 123456789.", "phone=+1 212 555 1234,card=646 555 9999 123456789"},
 		// "(" starts a number; letters after one do not hide it.
 		{"001-01-0001.(200)2000000", "ssn=001-01-0001,nanp=(200)2000000"},
 		{"call(212) 555-1234", "nanp=(212) 555-1234"},
@@ -64,6 +64,11 @@ func TestSSNAndNANP(t *testing.T) {
 		{"192.168.0.1-123-45-6789", "ipv4=192.168.0.1,ssn=123-45-6789"},
 		{"123-45-6789-192.168.0.1 212-555-1234-192.168.0.1", "ssn=123-45-6789,ipv4=192.168.0.1,nanp=212-555-1234,ipv4=192.168.0.1"},
 		{"10.0.0.1 212-555-1234 10.0.0.1(212) 555-1234", "ipv4=10.0.0.1,nanp=212-555-1234,ipv4=10.0.0.1,nanp=(212) 555-1234"},
+		// A phone or card match that swallows "1." or "1-" does not hide the
+		// number after it.
+		{"+33 6 12 34 56 78 1.646 555 9999", "phone=+33 6 12 34 56 78 1.646,nanp= 555 9999"},
+		{"+1 212 555 1234 1-646 555 9999", "phone=+1 212 555 1234 1-646,nanp= 555 9999"},
+		{"646 555 9999 1 1-212-555-1234", "card=646 555 9999 1 1-212-555,nanp=-1234"},
 		// The last group of an address does not start a number.
 		{"192.168.1.250 200 5120", "ipv4=192.168.1.250"},
 		{"10.0.0.123-45-6789", "ipv4=10.0.0.123"},

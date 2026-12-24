@@ -150,6 +150,24 @@ func phoneCandidates(s string) []candidate {
 	return out
 }
 
+// phoneBefore is the longest number from a that ends at a separator before
+// at, where a stronger match takes over a weak one. Without it
+// "+10 000000 646 5559..." followed by a card number kept "+10 000000" in
+// clear, and a second pass found it.
+func phoneBefore(s string, a, at int) (Match, bool) {
+	for end := at - 1; end > a; end-- {
+		if s[end] != ' ' && s[end] != '.' && s[end] != '-' {
+			continue
+		}
+		for _, p := range phonePatterns {
+			if p.whole.MatchString(s[a:end]) && digits(s[a:end]) <= 15 {
+				return Match{Phone, a, end}, true
+			}
+		}
+	}
+	return Match{}, false
+}
+
 // cuts reports whether position end falls strictly inside one of ms, which
 // are ordered and disjoint (binary search: a text full of numbers must not
 // make this quadratic).

@@ -125,7 +125,13 @@ func (s *Scanner) Find(text string) []Match {
 	for _, c := range all {
 		if c.Start < end {
 			if c.level < last {
-				out[len(out)-1] = c.Match
+				// The number given way to may still be one before c.
+				if m, ok := phoneBefore(text, out[len(out)-1].Start, c.Start); ok {
+					out[len(out)-1] = m
+					out = append(out, c.Match)
+				} else {
+					out[len(out)-1] = c.Match
+				}
 				last, end = c.level, c.End
 			}
 			continue
