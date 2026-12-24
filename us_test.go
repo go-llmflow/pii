@@ -19,7 +19,7 @@ func TestFillCost(t *testing.T) {
 		t.Errorf("nothing to place: %v allocations", n)
 	}
 	sorting := testing.AllocsPerRun(100, func() {
-		sort.Slice(us, func(i, j int) bool { return precedes(us[i], us[j]) })
+		sort.SliceStable(us, func(i, j int) bool { return us[i].Start < us[j].Start })
 	})
 	if n := testing.AllocsPerRun(100, func() { fill(text, out, us) }); n != sorting {
 		t.Errorf("all covered: %v allocations, ordering alone %v", n, sorting)

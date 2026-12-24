@@ -110,7 +110,16 @@ func (s *Scanner) Find(text string) []Match {
 			all = append(all, candidate{Match: m})
 		}
 	}
-	sort.Slice(all, func(i, j int) bool { return precedes(all[i].Match, all[j].Match) })
+	sort.Slice(all, func(i, j int) bool {
+		a, b := all[i], all[j]
+		if a.Start != b.Start {
+			return a.Start < b.Start
+		}
+		if a.End != b.End {
+			return a.End > b.End
+		}
+		return rank[a.Kind] < rank[b.Kind]
+	})
 	var out []Match
 	var last uint8
 	end := 0
@@ -128,24 +137,14 @@ func (s *Scanner) Find(text string) []Match {
 	return fill(text, out, us)
 }
 
-// precedes orders candidates: by position, the longer first, then by Kinds.
-func precedes(a, b Match) bool {
-	if a.Start != b.Start {
-		return a.Start < b.Start
-	}
-	if a.End != b.End {
-		return a.End > b.End
-	}
-	return rank[a.Kind] < rank[b.Kind]
-}
-
 // fill adds to out, ordered and without overlap, what it leaves uncovered of
 // each match of us, where that holds a digit. One pass over both.
 func fill(text string, out, us []Match) []Match {
 	if len(us) == 0 {
 		return out
 	}
-	sort.Slice(us, func(i, j int) bool { return precedes(us[i], us[j]) })
+	// By position alone, the order of Kinds kept where two start together.
+	sort.SliceStable(us, func(i, j int) bool { return us[i].Start < us[j].Start })
 	var add []Match
 	done, i := 0, 0 // the end of what us covers so far; the next of out
 	for _, u := range us {
