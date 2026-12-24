@@ -74,7 +74,11 @@ The input is untrusted (prompts and model output). Every regular expression runs
 - matches are ordered and within bounds;
 - every checksum-validated match re-validates on its own;
 - the other kinds find the same with or without `nanp` and `ssn`, and no digit of an SSN or a NANP number is left in clear;
-- masking twice gives the same result as masking once.
+- a second pass over the masked text finds nothing new away from a placeholder.
+
+The last one does not hold on every input: hiding one value can let the other kinds read what stays beside it as a new one (`::0:0100000000`, whose second pass also masks the `::0`).
+
+A `.` or `-` that joins a US number to a value another kind masks does not keep the number in clear (`10.0.0.1-123-45-6789`).
 
 RE2 is not enough on its own. **v0.1.0 was quadratic on long runs of digits**, and should be upgraded:
 

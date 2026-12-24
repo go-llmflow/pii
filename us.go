@@ -1,6 +1,9 @@
 package pii
 
-import "regexp"
+import (
+	"regexp"
+	"sort"
+)
 
 // ---- US Social Security number ----
 //
@@ -28,10 +31,13 @@ func ValidSSN(s string) bool {
 	return area != "000" && area != "666" && area[0] != '9' && s[3:5] != "00" && s[5:] != "0000"
 }
 
-func findSSN(s string) []Match {
+func findSSN(s string) []Match { return findSSNBeside(s, nil) }
+
+// findSSNBeside is findSSN for a text where the other kinds found masked.
+func findSSNBeside(s string, masked []Match) []Match {
 	var out []Match
 	scan(ssnRE, ssnClass, s, true, func(a, b int) (int, bool) {
-		if gluedBefore(s, a) || gluedAfter(s, b) {
+		if gluedBefore(s, a, masked) || gluedAfter(s, b, masked) {
 			return 0, false
 		}
 		var d [9]byte
@@ -54,16 +60,30 @@ func findSSN(s string) []Match {
 // gluedBefore reports that the number at i is the tail of something longer: a
 // letter or digit touches it, or a "." or "-" after a digit does (a decimal, a
 // version, a longer dashed reference). Punctuation after a word does not hide
-// a value ("SSN...123-45-6789").
-func gluedBefore(s string, i int) bool {
+// a value ("SSN...123-45-6789"), nor does a "." or "-" after a value another
+// kind masks (a card number, a dash, a phone number).
+func gluedBefore(s string, i int, masked []Match) bool {
 	c := before(s, i)
-	return isAlnum(c) || (c == '.' || c == '-') && i >= 2 && isDigit(s[i-2])
+	return isAlnum(c) || (c == '.' || c == '-') && i >= 2 && isDigit(s[i-2]) && !within(masked, i-2)
 }
 
 // gluedAfter is the same on the other side.
-func gluedAfter(s string, i int) bool {
+func gluedAfter(s string, i int, masked []Match) bool {
+	return isAlnum(after(s, i)) || joinedAfter(s, i, masked)
+}
+
+// joinedAfter reports a "." or "-" at i that carries the number on to a digit
+// no other kind masks.
+func joinedAfter(s string, i int, masked []Match) bool {
 	c := after(s, i)
-	return isAlnum(c) || (c == '.' || c == '-') && isDigit(after(s, i+1))
+	return (c == '.' || c == '-') && isDigit(after(s, i+1)) && !within(masked, i+1)
+}
+
+// within reports whether byte i is part of a match of m, ordered and without
+// overlap.
+func within(m []Match, i int) bool {
+	k := sort.Search(len(m), func(k int) bool { return m[k].End > i })
+	return k < len(m) && m[k].Start <= i
 }
 
 // ---- North American Numbering Plan ----
@@ -76,16 +96,23 @@ func gluedAfter(s string, i int) bool {
 // from Phone, whose French and E.164 behaviour it leaves alone.
 var nanpRE = regexp.MustCompile(`(?:\+?1[ .-]?)?(?:\([2-9][0-9]{2}\)[ .-]?[2-9][0-9]{2}[ .-]?|[2-9][0-9]{2}[ .-][2-9][0-9]{2}[ .-])[0-9]{4}`)
 
-func findNANP(s string) []Match {
+func findNANP(s string) []Match { return findNANPBeside(s, nil) }
+
+// findNANPBeside is findNANP for a text where the other kinds found masked.
+func findNANPBeside(s string, masked []Match) []Match {
 	var out []Match
 	scan(nanpRE, nanpClass, s, true, func(a, b int) (int, bool) {
 		// "(" and "+" start a number whatever precedes them: "call(212)".
-		if isDigit(s[a]) && (gluedBefore(s, a) || before(s, a) == '+') {
+		if isDigit(s[a]) && (gluedBefore(s, a, masked) || before(s, a) == '+') {
+			return 0, false
+		}
+		// Nor does a number take for its country code the last digit of what
+		// another kind masks: "10.0.0.1 212-555-1234" starts at "212".
+		if s[a] == '1' && within(masked, a) && !isDigit(s[a+1]) {
 			return 0, false
 		}
 		// Letters after it do not hide it ("x56", "ext. 5"), as for Phone.
-		c := after(s, b)
-		if isDigit(c) || (c == '.' || c == '-') && isDigit(after(s, b+1)) || !nanpCodes(s[a:b]) {
+		if isDigit(after(s, b)) || joinedAfter(s, b, masked) || !nanpCodes(s[a:b]) {
 			return 0, false
 		}
 		out = append(out, Match{Kind: PhoneNANP, Start: a, End: b})

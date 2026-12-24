@@ -32,6 +32,9 @@ type class struct {
 	// max is the longest match of the class's pattern in bytes, -1 when
 	// unbounded (computed from the pattern by maxMatchLen).
 	max int
+	// open lists the bytes a match may start at right after a letter or a
+	// digit; scanSpan otherwise skips such positions after a refusal.
+	open string
 	// triggers lists the trigger bytes, for strings.IndexByte (one byte,
 	// vectorised) or strings.IndexAny.
 	triggers string
@@ -186,7 +189,7 @@ func scanRuns(re *regexp.Regexp, c *class, s string, restart bool, accept accept
 			b++
 		}
 		if b-a >= c.min {
-			scanSpan(re, c.max, s, a, b, restart, accept)
+			scanSpan(re, c.max, c.open, s, a, b, restart, accept)
 		}
 		i = b
 	}
@@ -227,8 +230,9 @@ const window = 512
 // a + max <= w: then every match starting at or before a fits in the window,
 // so it is the leftmost match and complete; otherwise the window slides.
 // And after a refusal, positions preceded by a letter or a digit are
-// skipped: every recogniser that restarts refuses those anyway.
-func scanSpan(re *regexp.Regexp, max int, s string, lo, hi int, restart bool, accept acceptFunc) {
+// skipped: every recogniser that restarts refuses those anyway, except at
+// the bytes of open ("(" and "+" for a NANP number).
+func scanSpan(re *regexp.Regexp, max int, open, s string, lo, hi int, restart bool, accept acceptFunc) {
 	for pos := lo; pos < hi; {
 		w := hi
 		if max >= 0 && pos+window < hi && window > max {
@@ -250,7 +254,7 @@ func scanSpan(re *regexp.Regexp, max int, s string, lo, hi int, restart bool, ac
 			pos = end
 		case restart:
 			pos = a + 1
-			for pos < hi && isAlnum(s[pos-1]) {
+			for pos < hi && isAlnum(s[pos-1]) && strings.IndexByte(open, s[pos]) < 0 {
 				pos++
 			}
 		default:
@@ -270,5 +274,10 @@ var (
 	ipv4Class  = newClass(anyOf(isDigit, oneOf(".")), oneOf("."), 7, ipv4RE)
 	ipv6Class  = newClass(anyOf(isHex, oneOf(":.")), oneOf(":"), 1, ipv6RE)
 	ssnClass   = newClass(anyOf(isDigit, oneOf("-")), isDigit, 9, ssnRE)
-	nanpClass  = newClass(anyOf(isDigit, oneOf("+ .-()")), isDigit, 12, nanpRE)
+	nanpClass  = opening(newClass(anyOf(isDigit, oneOf("+ .-()")), isDigit, 12, nanpRE), "(+")
 )
+
+func opening(c *class, open string) *class {
+	c.open = open
+	return c
+}

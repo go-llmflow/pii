@@ -55,6 +55,20 @@ func TestSSNAndNANP(t *testing.T) {
 		{"001-01-0001.(200)2000000", "ssn=001-01-0001,nanp=(200)2000000"},
 		{"call(212) 555-1234", "nanp=(212) 555-1234"},
 		{"212-555-1234x56 (212) 555-1234ext. 5", "nanp=212-555-1234,nanp=(212) 555-1234"},
+		// Also right after a letter or digit that refused an earlier start.
+		{"123-45-6781(212) 555-1234", "ssn=123-45-6781,nanp=(212) 555-1234"},
+		{"call1(212) 555-1234 x1(212) 555-1234", "nanp=(212) 555-1234,nanp=(212) 555-1234"},
+		{"x1+1 212 555 1234", "nanp=+1 212 555 1234"},
+		// A dash or dot after a value another kind masks does not hide one.
+		{"4111 1111 1111 1111-212-555-1234", "card=4111 1111 1111 1111,nanp=212-555-1234"},
+		{"192.168.0.1-123-45-6789", "ipv4=192.168.0.1,ssn=123-45-6789"},
+		{"123-45-6789-192.168.0.1 212-555-1234-192.168.0.1", "ssn=123-45-6789,ipv4=192.168.0.1,nanp=212-555-1234,ipv4=192.168.0.1"},
+		{"10.0.0.1 212-555-1234 10.0.0.1(212) 555-1234", "ipv4=10.0.0.1,nanp=212-555-1234,ipv4=10.0.0.1,nanp=(212) 555-1234"},
+		// An address after a "." is none, so nothing is masked there and the
+		// number still runs on into it.
+		{"212-555-1234.192.168.0.1", ""},
+		// After a number nothing masks, it still does.
+		{"5-212-555-1234 212-555-1234-5", ""},
 	}
 	s := New()
 	for _, tc := range cases {

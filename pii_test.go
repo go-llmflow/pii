@@ -225,6 +225,9 @@ func FuzzFind(f *testing.F) {
 	f.Add("+33 (0)1 23 45 67 89 +1 202 555 0143")
 	f.Add("123-45-6789 (212) 555-1234 212 555 0612 34 56 78 123456789")
 	f.Add("001-01-0001.(200)2000000 +1 212 555 1234 646 555 9999 123456789.")
+	f.Add("123-45-6781(212) 555-1234 call1(212) 555-1234")
+	f.Add("4111 1111 1111 1111-212-555-1234 192.168.0.1-123-45-6789 123-45-6789-192.168.0.1")
+	f.Add("10.0.0.1-123-45-6789 123456789.4111 1111 1111 1111")
 	s := New()
 	old := New(IBAN, NIR, Card, Email, IPv6, IPv4, Phone)
 	f.Fuzz(func(t *testing.T, text string) {
@@ -242,7 +245,7 @@ func FuzzFind(f *testing.F) {
 		}
 		// Marked byte by byte: the checks stay linear on the fuzzer's long texts.
 		inSSN, covered := make([]bool, len(text)), make([]bool, len(text))
-		for _, u := range findSSN(text) {
+		for _, u := range findSSNBeside(text, rest) {
 			for i := u.Start; i < u.End; i++ {
 				inSSN[i] = true
 			}
@@ -279,7 +282,7 @@ func FuzzFind(f *testing.F) {
 			}
 		}
 		// No digit of a US number stays in clear.
-		for _, u := range append(findSSN(text), findNANP(text)...) {
+		for _, u := range append(findSSNBeside(text, rest), findNANPBeside(text, rest)...) {
 			for i := u.Start; i < u.End; i++ {
 				if isDigit(text[i]) && !covered[i] {
 					t.Fatalf("%q: byte %d of %+v is in clear: %+v", text, i, u, ms)

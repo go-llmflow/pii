@@ -102,9 +102,8 @@ func (s *Scanner) Find(text string) []Match {
 			all = append(all, wf(text)...)
 			continue
 		}
-		if k == SSN || k == PhoneNANP {
-			us = append(us, finders[k](text)...)
-			continue
+		if usFinders[k] != nil {
+			continue // below, beside what the other kinds found
 		}
 		for _, m := range finders[k](text) {
 			all = append(all, candidate{Match: m})
@@ -133,6 +132,11 @@ func (s *Scanner) Find(text string) []Match {
 		}
 		out = append(out, c.Match)
 		last, end = c.level, c.End
+	}
+	for _, k := range Kinds {
+		if find := usFinders[k]; find != nil && s.kinds[k] {
+			us = append(us, find(text, out)...)
+		}
 	}
 	return fill(text, out, us)
 }
@@ -225,6 +229,12 @@ var finders = map[Kind]func(string) []Match{
 
 	SSN:       findSSN,
 	PhoneNANP: findNANP,
+}
+
+// usFinders look for a value knowing what the other kinds mask.
+var usFinders = map[Kind]func(s string, masked []Match) []Match{
+	SSN:       findSSNBeside,
+	PhoneNANP: findNANPBeside,
 }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
