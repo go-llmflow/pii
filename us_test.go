@@ -44,6 +44,11 @@ func TestSSNAndNANP(t *testing.T) {
 // TestValidSSN compares ValidSSN with the rules written as numbers, over every
 // area and the edges of group and serial.
 func TestValidSSN(t *testing.T) {
+	// Ten digits whose first nine are assignable: only the length refuses them.
+	// Asked first, so that without that check an assertion fails, not a slice.
+	if ValidSSN("1234567890") {
+		t.Fatal("ValidSSN accepts ten digits")
+	}
 	for area := 0; area < 1000; area++ {
 		for _, group := range []int{0, 1, 99} {
 			for _, serial := range []int{0, 1, 9999} {
