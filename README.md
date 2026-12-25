@@ -35,7 +35,7 @@ A recogniser that has a check digit uses it, so that its match is a value that c
 
 When two candidates overlap, the one that starts first wins, then the longer one, then the checksum-validated kind. There is one exception. A phone number that was shortened to end before a separator (`+10000010` in `+10000010 0100000000`) gives way to any candidate that overlaps it. That way, shortening one value never leaves part of another in clear.
 
-`nanp` and `ssn` (since v0.3.0) are placed last, in what the other kinds leave, so those find exactly what they found without them. Where another kind overlaps an SSN or a NANP number, what it leaves of that value is masked too, so a match of these two kinds may be only part of a value: `+1 212 555 1234 646 555 9999` is a `phone` followed by a `nanp` holding ` 555 9999`. A number written after the last group of an IPv6 address and running on from it (`2001:db8::123-45-6789`) is read as the address, and the rest of it is not masked. `New()` with no argument asks for every kind, these two included: a caller that upgrades and wants only the v0.2 set must list it.
+`nanp` and `ssn` (since v0.3.0) are placed last, in what the other kinds leave, so those find everything they found without them (and, since v0.3.1, what hiding an SSN or a NANP number lets them read beside it). Where another kind overlaps an SSN or a NANP number, what it leaves of that value is masked too, so a match of these two kinds may be only part of a value: `+1 212 555 1234 646 555 9999` is a `phone` followed by a `nanp` holding ` 555 9999`. A number written after the last group of an IPv6 address and running on from it (`2001:db8::123-45-6789`) is read as the address, and the rest of it is not masked. `New()` with no argument asks for every kind, these two included: a caller that upgrades and wants only the v0.2 set must list it.
 
 The SSN rules were read in [Wikipedia](https://en.wikipedia.org/wiki/Social_Security_number) (the SSA's own page refused automated fetches), the numbering plan's in [Wikipedia](https://en.wikipedia.org/wiki/North_American_Numbering_Plan).
 
@@ -73,10 +73,12 @@ The input is untrusted (prompts and model output). Every regular expression runs
 
 - matches are ordered and within bounds;
 - every checksum-validated match re-validates on its own;
-- the other kinds find the same with or without `nanp` and `ssn`, and no digit of an SSN or a NANP number is left in clear;
+- all the other kinds find without `nanp` and `ssn` is found with them, and no digit of an SSN or a NANP number is left in clear;
 - a second pass over the masked text finds nothing new away from a placeholder.
 
-The last one does not hold on every input: hiding one value can let the other kinds read what stays beside it as a new one (`::0:0100000000`, whose second pass also masks the `::0`).
+Hiding one value can let another be read beside it: `0100000000` is refused while `.4111111111111111` carries it on, and is a phone number once the card is a placeholder. Since v0.3.1 `Find` searches what it has masked until it finds nothing new, so a single `Mask` holds both; before, such a value stayed in clear. A chain of such values (`+10000010+10000010+10000010`) is followed around what was just masked, not by a search of the whole text for each. A text where nothing is found costs what it did; a text where something is found is searched again as a whole once masked.
+
+The number of those whole searches is bounded, whatever the input: a search of the whole masked text may find something four times at most (in `Find`, twice four), and a text which still gives up a value after that is covered entirely by matches of at most `MaxLen` bytes. Such a text is masked in full rather than read further. No input that does this is known; e-mail addresses run together without a separator take two such searches.
 
 A `.` or `-` that joins a US number to a value another kind masks does not keep the number in clear (`10.0.0.1-123-45-6789`).
 
@@ -85,7 +87,7 @@ RE2 is not enough on its own. **v0.1.0 was quadratic on long runs of digits**, a
 - the card recogniser tried every end of an unbounded candidate;
 - 1 MiB of `1 1 1 …` took 11 min 56 s (measured 2026-10-26, on a loaded machine).
 
-Since v0.2.0 card candidates are bounded at 19 digits. Patterns of bounded length are searched in 512-byte windows, and positions that cannot start a match are skipped. `TestLongRunsStayLinear` checks the growth from 128 KiB to 2 MiB on seventeen adversarial inputs: linear is ×16, and the test fails above ×64.
+Since v0.2.0 card candidates are bounded at 19 digits. Patterns of bounded length are searched in 512-byte windows, and positions that cannot start a match are skipped. `TestLongRunsStayLinear` checks the growth from 128 KiB to 2 MiB on eighteen adversarial inputs, and from 8 KiB to 128 KiB on two where each search uncovers the next value: linear is ×16, and the test fails above ×64.
 
 The tests also run with `GOARCH=386`.
 
