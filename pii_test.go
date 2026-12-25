@@ -228,24 +228,38 @@ func FuzzFind(f *testing.F) {
 	f.Add("123-45-6781(212) 555-1234 call1(212) 555-1234")
 	f.Add("4111 1111 1111 1111-212-555-1234 192.168.0.1-123-45-6789 123-45-6789-192.168.0.1")
 	f.Add("10.0.0.1-123-45-6789 123456789.4111 1111 1111 1111")
+	// Values read only once their neighbour is masked (issue #14).
+	f.Add("::0:0100000000 10.0.0.0.411191111 1111 0000 0100000000.4111111111111111")
+	f.Add("0100000000.41111111 11111111 +10000010::1+10000010::1+10000010 123-45-6789")
+	f.Add("+10000010::1:123-45-6789 +33 6 12 34 56 78::1:212-555-1234")
 	s := New()
 	old := New(IBAN, NIR, Card, Email, IPv6, IPv4, Phone)
 	f.Fuzz(func(t *testing.T, text string) {
 		ms := s.Find(text)
-		// SSN and PhoneNANP never uncover what the other kinds mask: those
-		// are found exactly as without them.
+		// SSN and PhoneNANP never uncover what the other kinds mask: all
+		// that is found without them is found with them, unchanged. Hiding
+		// one of theirs can let another kind be read beside it, so there may
+		// be more, only where there is one of theirs ("5::102750202").
 		var rest []Match
 		for _, m := range ms {
 			if m.Kind != SSN && m.Kind != PhoneNANP {
 				rest = append(rest, m)
 			}
 		}
-		if was := old.Find(text); !slices.Equal(rest, was) {
-			t.Fatalf("%q: %+v without the US kinds, %+v with them", text, was, rest)
+		was := old.Find(text)
+		if len(rest) == len(ms) && !slices.Equal(rest, was) {
+			t.Fatalf("%q: %+v without the US kinds, %+v with none of them found", text, was, rest)
+		}
+		for _, m := range was {
+			i, ok := slices.BinarySearchFunc(rest, m, func(a, b Match) int { return a.Start - b.Start })
+			if !ok || rest[i] != m {
+				t.Fatalf("%q: %+v without the US kinds, %+v with them", text, was, rest)
+			}
 		}
 		// Marked byte by byte: the checks stay linear on the fuzzer's long texts.
 		inSSN, covered := make([]bool, len(text)), make([]bool, len(text))
-		for _, u := range findSSNBeside(text, rest) {
+		first := s.others(text) // the first search, before anything is masked
+		for _, u := range append(findSSNBeside(text, rest), findSSNBeside(text, first)...) {
 			for i := u.Start; i < u.End; i++ {
 				inSSN[i] = true
 			}
@@ -278,6 +292,14 @@ func FuzzFind(f *testing.F) {
 			case Card:
 				if !ValidCard(v) {
 					t.Fatalf("card %q does not validate", v)
+				}
+			}
+		}
+		// Searching again never gives back a digit the first search masks.
+		for _, m := range s.beside(text, first) {
+			for i := m.Start; i < m.End; i++ {
+				if isDigit(text[i]) && !covered[i] {
+					t.Fatalf("%q: byte %d of %+v is in clear: %+v", text, i, m, ms)
 				}
 			}
 		}

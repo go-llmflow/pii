@@ -15,6 +15,7 @@
 package pii
 
 import (
+	"slices"
 	"sort"
 	"strings"
 )
@@ -87,13 +88,33 @@ func New(kinds ...Kind) *Scanner {
 // phone number (see findPhone) gives way to any other that overlaps it, so
 // that shortening one value never leaves part of another in clear.
 //
-// SSN and PhoneNANP are placed last, in what the other kinds leave: those are
-// found exactly as without them. Where one of them overlaps an SSN or a
+// SSN and PhoneNANP are placed last, in what the other kinds leave: all that
+// is found without them is found with them, unchanged. Where one of them overlaps an SSN or a
 // PhoneNANP, what it leaves of that value is a match of its own, so a match
 // of these two kinds may be only part of a value.
+//
+// Hiding one value can let another be read beside it, so the masked text is
+// searched again until nothing new is found: what Find returns for a text
+// that holds no bracket leaves it nothing to find away from a placeholder.
 func (s *Scanner) Find(text string) []Match {
+	// The older kinds settle first, so that asking for SSN or PhoneNANP as
+	// well never changes what they find.
+	first := s.others(text)
+	out := settle(text, first, s.others)
+	// What settling reveals must not hide an SSN or a NANP number glued to it
+	// ("::1:123-45-6789" reads "::1:123" as an address): those found beside
+	// the first search stay masked.
+	// With nothing settled, both are the same search: it is made once.
+	with := s.beside(text, out)
+	if !slices.Equal(out, first) {
+		with = fill(text, with, s.beside(text, first))
+	}
+	return settleMore(text, out, with, func(t string) []Match { return s.beside(t, s.others(t)) })
+}
+
+// others is one search of text for the kinds but SSN and PhoneNANP.
+func (s *Scanner) others(text string) []Match {
 	var all []candidate
-	var us []Match
 	for _, k := range Kinds {
 		if !s.kinds[k] {
 			continue
@@ -139,6 +160,12 @@ func (s *Scanner) Find(text string) []Match {
 		out = append(out, c.Match)
 		last, end = c.level, c.End
 	}
+	return out
+}
+
+// beside adds to out what SSN and PhoneNANP find in what it leaves.
+func (s *Scanner) beside(text string, out []Match) []Match {
+	var us []Match
 	for _, k := range Kinds {
 		if find := usFinders[k]; find != nil && s.kinds[k] {
 			us = append(us, find(text, out)...)
@@ -148,7 +175,8 @@ func (s *Scanner) Find(text string) []Match {
 }
 
 // fill adds to out, ordered and without overlap, what it leaves uncovered of
-// each match of us, where that holds a digit. One pass over both.
+// each match of us, where that holds a digit. One pass over both. out is left
+// as it was: the caller compares it with the result.
 func fill(text string, out, us []Match) []Match {
 	if len(us) == 0 {
 		return out
@@ -176,7 +204,7 @@ func fill(text string, out, us []Match) []Match {
 	if len(add) == 0 {
 		return out
 	}
-	out = append(out, add...)
+	out = append(slices.Clip(out), add...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Start < out[j].Start })
 	return out
 }

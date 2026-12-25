@@ -28,11 +28,24 @@ func TestLongRunsStayLinear(t *testing.T) {
 		}
 		return best
 	}
-	for _, unit := range []string{"0", "1 ", "+1", "a", "a@", "1.", ":", "::1", "FR", "4111 ", "0-", "+33 6 ", "123-45-", "212 555-", "(212) ", "+1 212 555 1234 646 ", "123-45-6789 212-555-1234 "} {
-		small, big := timeOf(unit, 128<<10), timeOf(unit, 2<<20)
-		t.Logf("%q: 128 KiB %v, 2 MiB %v", unit, small, big)
-		if big > 64*small+100*time.Millisecond {
-			t.Errorf("%q: 128 KiB in %v but 2 MiB in %v: not linear", unit, small, big)
-		}
+	for _, unit := range []string{"0", "1 ", "+1", "a", "a@", "1.", ":", "::1", "FR", "4111 ", "0-", "+33 6 ", "123-45-", "212 555-", "(212) ", "+1 212 555 1234 646 ", "123-45-6789 212-555-1234 ", "0100000000.4111111111111111 "} {
+		grows(t, unit, 128<<10, timeOf)
+	}
+	// A chain that gives up one value at a time costs a window searched again
+	// for each, some tens of times the bytes: linear all the same, and judged
+	// on smaller texts, with the same growth of ×16.
+	for _, unit := range []string{"+10000010", "+10000010::1"} {
+		grows(t, unit, 8<<10, timeOf)
+	}
+}
+
+// grows fails when 16 times size bytes of unit cost far more than 16 times
+// what size bytes do.
+func grows(t *testing.T, unit string, size int, timeOf func(string, int) time.Duration) {
+	t.Helper()
+	small, big := timeOf(unit, size), timeOf(unit, 16*size)
+	t.Logf("%q: %d KiB %v, %d KiB %v", unit, size>>10, small, 16*size>>10, big)
+	if big > 64*small+100*time.Millisecond {
+		t.Errorf("%q: %d KiB in %v but %d KiB in %v: not linear", unit, size>>10, small, 16*size>>10, big)
 	}
 }
